@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Angithi Alert - nightly angithi/heater safety reminders and morning check-ins for elders,
+  with family alerts when nobody answers. Built for WeMakeDevs x AWS Winter Hacks 2026.
+
+Parameters:
+  TelegramBotToken:
+    Type: String
+    NoEcho: true
+    Description: Bot token from @BotFather
+  TelegramBotUsername:
+    Type: String
+    Description: Bot username without the @, e.g. AngithiAlertBot
+  WebhookSecret:
+    Type: String
+    NoEcho: true
+    AllowedPattern: "[A-Za-z0-9_-]{16,256}"
+    Description: Random string (16+ letters/digits) that Telegram sends with every webhook call
+  PollyVoice:
+    Type: String
+    Default: Kajal
+    Description: Amazon Polly voice (Kajal speaks Hindi and Indian English)
+  SmsEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Also send family alerts by SMS through Amazon SNS (India needs DLT registration)
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    CodeUri: src/
+    MemorySize: 256
+    Timeout: 30
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref HouseholdsTable
+        BOT_TOKEN: !Ref TelegramBotToken
+        BOT_USERNAME: !Ref TelegramBotUsername
+        WEBHOOK_SECRET: !Ref WebhookSecret
+        POLLY_VOICE: !Ref PollyVoice
+        SMS_ENABLED: !Ref SmsEnabled
+
+Resources:
+  HouseholdsTable:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      PrimaryKey:
+        Name: pk
+        Type: String
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type]
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: angithi.app.api_handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref HouseholdsTable }
+        - Statement:
+            - Effect: Allow
+              Action: [polly:SynthesizeSpeech, sns:Publish]
+              Resource: "*"
+      Events:
+        Health:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /health, Method: GET }
+        Register:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /households, Method: POST }
+        Status:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: "/households/{id}", Method: GET }
+        Simulate:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: "/households/{id}/simulate", Method: POST }
+
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: angithi.app.webhook_handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref HouseholdsTable }
+        - Statement:
+            - Effect: Allow
+              Action: [polly:SynthesizeSpeech]
+              Resource: "*"
+      Events:
+        Telegram:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /telegram/webhook, Method: POST }
+
+  TickFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: angithi.app.tick_handler
+      Timeout: 120
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref HouseholdsTable }
+        - Statement:
+            - Effect: Allow
+              Action: [polly:SynthesizeSpeech, sns:Publish]
+              Resource: "*"
+      Events:
+        EveryFiveMinutes:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(5 minutes)
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the Angithi Alert API
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"
+  WebhookUrl:
+    Description: Give this to scripts/set_webhook.py
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/telegram/webhook"
