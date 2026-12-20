@@ -26,6 +26,7 @@
   --lower: #263440; --unknown: #4a5560; --trip: #ffffff; --best: #3ccf91;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 .wrap { max-width: 1180px; margin: 0 auto; padding: 16px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; }
@@ -62,13 +63,21 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 footer { color: var(--muted); font-size: 13px; margin: 24px 0; }
 .err { color: var(--dense); font-weight: 600; }
 h2 { font-size: 17px; margin: 0 0 10px; }
+.plan { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.plan label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); flex: 1; min-width: 160px; }
+.plan input { font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.primary { font: inherit; font-weight: 700; padding: 10px 18px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-ink); cursor: pointer; min-height: 44px; }
+.primary:disabled { opacity: .6; cursor: wait; }
+.ghost { font: inherit; font-size: 18px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; min-height: 44px; }
+.try { margin: -4px 0 14px; font-size: 14px; }
+.try a, footer a { color: var(--accent); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>🌫️ Kab Niklein?</h1>
-    <span class="sub">When should you leave? Fog risk by the hour and by the kilometre, Delhi ⇄ Lucknow expressways</span>
+    <span class="sub">When should you leave? Fog risk by the hour and by the kilometre, for any road trip in India</span>
   </header>
 
   <div class="controls">
@@ -76,11 +85,26 @@ h2 { font-size: 17px; margin: 0 0 10px; }
       <button id="m-replay" aria-pressed="true">Replay: 23 Dec 2025 (real fog)</button>
       <button id="m-live" aria-pressed="false">Live forecast</button>
     </div>
-    <div class="seg" role="group" aria-label="Direction">
+    <div class="seg" role="group" aria-label="Direction" id="dir-group">
       <button id="d-fwd" aria-pressed="true">Delhi → Lucknow</button>
       <button id="d-rev" aria-pressed="false">Lucknow → Delhi</button>
     </div>
   </div>
+
+  <form id="plan-form" class="card plan" hidden>
+    <label>From<input id="from" list="cities" value="Delhi" autocomplete="off" required maxlength="80"></label>
+    <button type="button" id="swap" class="ghost" aria-label="Swap from and to">⇄</button>
+    <label>To<input id="to" list="cities" value="Lucknow" autocomplete="off" required maxlength="80"></label>
+    <button type="submit" id="go" class="primary">Kab niklein?</button>
+    <datalist id="cities">
+      <option>Delhi</option><option>Lucknow</option><option>Kanpur</option><option>Agra</option><option>Jaipur</option>
+      <option>Chandigarh</option><option>Amritsar</option><option>Ludhiana</option><option>Jalandhar</option><option>Ambala</option>
+      <option>Patna</option><option>Varanasi</option><option>Prayagraj</option><option>Gorakhpur</option><option>Bareilly</option>
+      <option>Meerut</option><option>Dehradun</option><option>Gwalior</option><option>Hisar</option><option>Guwahati</option>
+      <option>Muzaffarpur</option><option>Gaya</option><option>Aligarh</option><option>Moradabad</option><option>Jhansi</option>
+    </datalist>
+  </form>
+  <div class="try" id="try-own">Want your own route? <a href="#" id="try-link">Plan any trip: From → To</a></div>
 
   <div id="status" class="muted">Loading forecast…</div>
 
@@ -128,7 +152,7 @@ h2 { font-size: 17px; margin: 0 0 10px; }
 
   <footer>
     This is a <b>visibility risk index</b>, not a crash prediction. India does not publish geolocated crash records, so no tool can honestly claim a per-road crash probability. Grey hatching marks hours where forecast visibility and the fog physics disagree; we never show those as clear.<br><br>
-    Runs on AWS: EventBridge Scheduler → Lambda (hourly forecast for 21 road segments) → S3 → API Gateway → Lambda. Weather: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Route: © OpenStreetMap contributors (ODbL), OSRM. Airport visibility: METAR via Iowa Environmental Mesonet.
+    Runs on AWS: Amazon Location Service (places + road routes) → Lambda (cuts the route into segments and scores the fog forecast for every segment-hour) → S3 cache → API Gateway. EventBridge Scheduler refreshes the featured corridor hourly. Weather: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Replay route: © OpenStreetMap contributors (ODbL), OSRM. Airport visibility: METAR via Iowa Environmental Mesonet.
   </footer>
 </div>
 
@@ -157,13 +181,22 @@ function chips(el, trip) {
 }
 
 async function load() {
-  $("status").textContent = "Loading forecast…";
+  const live = state.mode === "live";
+  $("plan-form").hidden = !live;
+  $("dir-group").hidden = live;
+  $("try-own").hidden = live;
+  $("status").textContent = live ? "Finding the road and reading the fog forecast for every stretch…" : "Loading replay…";
   $("status").hidden = false;
+  $("go").disabled = true;
   try {
-    const path = state.mode === "replay" ? "/api/replay" : "/api/forecast";
-    const res = await fetch(`${API}${path}?direction=${state.direction}`);
-    if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+    const url = live
+      ? `${API}/api/plan?from=${encodeURIComponent($("from").value)}&to=${encodeURIComponent($("to").value)}`
+      : `${API}/api/replay?direction=${state.direction}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     state.data = await res.json();
+    if (!state.data.options.length) throw new Error("No departure fits inside the forecast window for this route.");
+    if (live) history.replaceState(null, "", `?mode=live&from=${encodeURIComponent($("from").value)}&to=${encodeURIComponent($("to").value)}`);
     const opts = state.data.options;
     const fiveAm = opts.findIndex(o => hhmm(o.depart) === "05:00");
     state.sel = state.mode === "replay" && fiveAm >= 0 ? fiveAm : 0;
@@ -173,7 +206,11 @@ async function load() {
     $("app").hidden = false;
     render();
   } catch (e) {
-    $("status").innerHTML = `<span class="err">Couldn't load the forecast: ${e.message}</span>`;
+    $("status").innerHTML = `<span class="err"></span>`;
+    $("status").firstChild.textContent = `Couldn't plan that trip: ${e.message}`;
+    $("app").hidden = true;
+  } finally {
+    $("go").disabled = false;
   }
 }
 
@@ -255,8 +292,12 @@ function drawMap() {
   if (!state.map) {
     state.map = L.map("map", { scrollWheelZoom: false });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 12, attribution: "© OpenStreetMap contributors" }).addTo(state.map);
-    const all = d.corridor.segments.flatMap(s => s.path);
-    state.map.fitBounds(all, { padding: [10, 10] });
+  }
+  const routeKey = d.corridor.name + d.corridor.total_km;
+  if (state.routeKey !== routeKey) {
+    state.routeKey = routeKey;
+    state.map.invalidateSize();
+    state.map.fitBounds(d.corridor.segments.flatMap(s => s.path), { padding: [10, 10] });
   }
   state.layers.forEach(l => l.remove());
   const legBySeg = Object.fromEntries(sel.legs.map(l => [l.segment, l]));
@@ -292,11 +333,17 @@ function drawCheck() {
 function setPressed(a, b, on) { $(a).setAttribute("aria-pressed", on); $(b).setAttribute("aria-pressed", !on); }
 $("m-replay").onclick = () => { state.mode = "replay"; setPressed("m-replay", "m-live", true); load(); };
 $("m-live").onclick = () => { state.mode = "live"; setPressed("m-replay", "m-live", false); load(); };
+$("try-link").onclick = e => { e.preventDefault(); $("m-live").click(); $("from").focus(); };
+$("plan-form").onsubmit = e => { e.preventDefault(); load(); };
+$("swap").onclick = () => { const f = $("from").value; $("from").value = $("to").value; $("to").value = f; };
 $("d-fwd").onclick = () => { state.direction = "forward"; setPressed("d-fwd", "d-rev", true); load(); };
 $("d-rev").onclick = () => { state.direction = "reverse"; setPressed("d-fwd", "d-rev", false); load(); };
 $("slider").oninput = e => { state.sel = +e.target.value; render(); };
 let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => state.data && drawHeat(), 150); });
-if (new URLSearchParams(location.search).get("mode") === "live") { state.mode = "live"; setPressed("m-replay", "m-live", false); }
+const qs = new URLSearchParams(location.search);
+if (qs.get("from")) $("from").value = qs.get("from");
+if (qs.get("to")) $("to").value = qs.get("to");
+if (qs.get("mode") === "live") { state.mode = "live"; setPressed("m-replay", "m-live", false); }
 load();
 </script>
 </body>

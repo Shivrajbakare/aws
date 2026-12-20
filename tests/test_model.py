@@ -91,7 +91,37 @@ class AdvisorTest(unittest.TestCase):
         self.assertTrue(all(o["km_by_band"]["unknown"] == 0 for o in options))
 
 
+class CorridorTest(unittest.TestCase):
+    def test_any_route_is_cut_into_named_segments(self):
+        from kabniklein import corridor
+        # a straight line north along a meridian, ~1 degree latitude = ~111 km
+        coords = [[77.0, 26.0 + i * 0.01] for i in range(301)]  # ~334 km
+        built = corridor.build(coords, "A → B", 70, namer=lambda pts: [f"town{i}" for i in range(len(pts))])
+        self.assertAlmostEqual(built["total_km"], 333.6, delta=1)
+        self.assertEqual(built["segment_km"], 25)
+        self.assertEqual(len(built["segments"]), 13)
+        self.assertEqual(built["segments"][-1]["km_end"], built["total_km"])
+        self.assertEqual(built["segments"][3]["name"], "town3")
+
+    def test_long_routes_use_longer_segments(self):
+        from kabniklein import corridor
+        self.assertEqual(corridor.segment_length_for(500), 25)
+        self.assertEqual(corridor.segment_length_for(2000), 50)
+
+    def test_namer_failure_falls_back_to_km_labels(self):
+        from kabniklein import corridor
+
+        def broken(points):
+            raise RuntimeError("no network")
+        built = corridor.build([[77.0, 26.0], [77.0, 26.5]], "A → B", 70, namer=broken)
+        self.assertEqual(built["segments"][0]["name"], "km 0")
+
+
 class ReplayApiTest(unittest.TestCase):
+    def test_plan_rejects_empty_input(self):
+        response = app.api_handler({"routeKey": "GET /api/plan", "queryStringParameters": {"from": "", "to": "Agra"}}, None)
+        self.assertEqual(response["statusCode"], 400)
+
     def test_replay_endpoint_recommends_later_departure(self):
         response = app.api_handler({"routeKey": "GET /api/replay", "queryStringParameters": {}}, None)
         self.assertEqual(response["statusCode"], 200)

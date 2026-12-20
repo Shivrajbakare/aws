@@ -1,6 +1,6 @@
 # 🌫️ Kab Niklein? (When should we leave?)
 
-**Fog risk by the hour and by the kilometre, for Indian highways.**
+**Fog risk by the hour and by the kilometre, for any road trip in India.**
 
 **Live app:** https://prin83cua2.execute-api.ap-south-1.amazonaws.com/
 
@@ -10,12 +10,13 @@ Fog warnings in India are issued **per district, per day**. A driver's decision 
 
 ## What it does
 
-Pick a direction and drag the departure slider. For every departure time, we drive the 528 km Delhi ⇄ Lucknow expressway corridor through the fog forecast and show:
+Type any **From** and **To** in India (Amritsar → Patna, Chandigarh → Delhi, Agra → Varanasi…). We find the real road route with **Amazon Location Service**, cut it into 25 km stretches, read the hourly fog forecast for every stretch, then drive your trip through it for every departure time over the next 20 hours. You get:
 
 - **The least-fog departure time**, e.g. *"Leave at 10:00 instead of 05:00: dense-fog driving drops from 250 km to 0 km"*, also in Hindi.
 - **The trip as a line through a space-time heatmap.** Rows are 25 km road segments, columns are hours. Your car moves through both, so your trip is a diagonal line. Slide the departure time and watch the line leave the red.
 - **A map** coloured by the fog you'll meet *at the time you reach each stretch*.
-- **A replay of a real dense-fog morning (23 Dec 2025)**, with what airport visibility sensors actually measured shown next to our risk score.
+- **A shareable link** for every trip (`?mode=live&from=Delhi&to=Jaipur`).
+- **A replay of a real dense-fog morning (23 Dec 2025, Delhi ⇄ Lucknow)**, with what airport visibility sensors actually measured shown next to our risk score.
 
 ## Replay: does it actually work?
 
@@ -43,19 +44,19 @@ On 23 Dec 2025, Delhi and Lucknow airports both recorded dense fog (48–97 m). 
 
 ```mermaid
 flowchart LR
-    EB[EventBridge Scheduler<br/>hourly] --> IN[Lambda: ingest]
-    IN -- 21 segment points --> OM[Open-Meteo forecast]
-    IN -- scored grid --> S3[(S3<br/>latest + 30-day history)]
-    U[Browser] --> APIGW[API Gateway<br/>HTTP API] --> API[Lambda: advisor]
-    API --> S3
-    API -- page + trip options --> U
+    U[Browser: From / To] --> APIGW[API Gateway<br/>HTTP API] --> API[Lambda: advisor]
+    API -- geocode + road route + town names --> LOC[Amazon Location Service]
+    API -- forecast for every segment --> OM[Open-Meteo]
+    API <-- route + hourly forecast cache --> S3[(S3)]
+    EB[EventBridge Scheduler<br/>hourly] --> IN[Lambda: ingest] --> S3
 ```
 
 | AWS service | Role |
 |---|---|
-| **EventBridge Scheduler** | Runs the ingest every hour |
-| **Lambda** (Python 3.12, arm64) | Ingest + scoring; advisor API that simulates every departure time; serves the page |
-| **S3** | Latest scored forecast grid plus 30 days of history, for future calibration |
+| **Amazon Location Service** | Finds places (Geocode), calculates the road route (Routes), names the town at each 25 km stretch (ReverseGeocode) |
+| **EventBridge Scheduler** | Refreshes the featured Delhi–Lucknow corridor every hour (30-day forecast history for calibration) |
+| **Lambda** (Python 3.12, arm64) | Cuts routes into segments, scores the fog forecast, simulates every departure time, serves the page |
+| **S3** | Caches routes (a repeat search skips Amazon Location) and each route's hourly forecast; keeps forecast history |
 | **API Gateway (HTTP API)** | Public endpoint for the page and the JSON API |
 | **AWS SAM** | Whole stack as code, deployed with `sam deploy` |
 
@@ -77,7 +78,8 @@ For each segment and hour:
 | Endpoint | Returns |
 |---|---|
 | `GET /` | The web app |
-| `GET /api/forecast?direction=forward\|reverse` | Live grid, every departure option for the next 20 h, recommendation |
+| `GET /api/plan?from=Delhi&to=Jaipur` | Any route in India (up to 2,500 km): segments, fog grid, every departure option for the next 20 h, recommendation |
+| `GET /api/forecast?direction=forward\|reverse` | The featured Delhi–Lucknow corridor (refreshed hourly) |
 | `GET /api/replay?direction=forward\|reverse` | The 23 Dec 2025 replay with airport observations |
 
 ## Run it
@@ -108,11 +110,10 @@ python scripts/build_replay.py 2025-12-23
 - **Forecast resolution:** the weather models are coarser than a 25 km segment, and fog is very local. That's why we flag disagreement instead of hiding it.
 - **Satellite data isn't used yet:** INSAT-3D's 4 km / 30 min fog product (MOSDAC) is the natural next data layer, and it needs registration.
 - **Ground truth is sparse:** only Delhi and Lucknow airports publish METAR on this corridor.
-- **One corridor for now.** The pipeline is corridor-agnostic: any OSRM route can be segmented with `build_corridor.py`.
+- **Route speed** comes from Amazon Location's travel time (clamped to 40–90 km/h), slowed by fog in our simulation; real trucks are slower.
 
 ## What's next
 
-- More corridors (NH-44 Punjab, Delhi–Jaipur, Guwahati), using the same pipeline.
 - INSAT-3D fog product for "fog now" nowcasting.
 - **Fleet mode:** dispatch recommendations for bus and truck operators.
 - A Telegram bot with Hindi voice notes (Amazon Polly) for truck drivers, with an alert the night before a saved trip.

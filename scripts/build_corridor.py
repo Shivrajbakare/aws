@@ -8,7 +8,11 @@ Route data (c) OpenStreetMap contributors, ODbL. Routed with OSRM.
 """
 import json
 import math
+import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+from kabniklein import corridor  # noqa: E402
 
 SEGMENT_KM = 25
 
@@ -36,52 +40,13 @@ def nearest_town(lon, lat):
 
 def main(route_path, out_path):
     coords = json.load(open(route_path))["routes"][0]["geometry"]["coordinates"]
-    cumulative = [0.0]
-    for a, b in zip(coords, coords[1:]):
-        cumulative.append(cumulative[-1] + haversine_km(a, b))
-    total = cumulative[-1]
-
-    def point_at(km):
-        for i in range(1, len(cumulative)):
-            if cumulative[i] >= km:
-                span = cumulative[i] - cumulative[i - 1] or 1
-                f = (km - cumulative[i - 1]) / span
-                a, b = coords[i - 1], coords[i]
-                return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]
-        return coords[-1]
-
-    segments = []
-    start = 0.0
-    while start < total - 1:
-        end = min(start + SEGMENT_KM, total)
-        if total - end < SEGMENT_KM / 2:  # fold a short tail into the last segment
-            end = total
-        mid = point_at((start + end) / 2)
-        path = [point_at(start)] + [c for c, k in zip(coords, cumulative) if start < k < end][::8] + [point_at(end)]
-        segments.append({
-            "id": len(segments),
-            "km_start": round(start, 1),
-            "km_end": round(end, 1),
-            "lat": round(mid[1], 4),
-            "lon": round(mid[0], 4),
-            "name": nearest_town(*mid),
-            "path": [[round(p[1], 4), round(p[0], 4)] for p in path],
-        })
-        start = end
-
-    corridor = {
-        "id": "delhi-lucknow",
-        "name": "Delhi → Lucknow (Yamuna + Agra–Lucknow Expressways)",
-        "total_km": round(total, 1),
-        "base_speed_kmh": 80,
-        "attribution": "Route © OpenStreetMap contributors (ODbL), routed with OSRM",
-        "segments": segments,
-    }
+    namer = lambda points: [nearest_town(lon, lat) for lat, lon in points]  # noqa: E731
+    built = corridor.build(coords, "Delhi → Lucknow (Yamuna + Agra–Lucknow Expressways)", 80, namer,
+                           segment_km=SEGMENT_KM, attribution="Route © OpenStreetMap contributors (ODbL), routed with OSRM")
+    built["id"] = "delhi-lucknow"
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(corridor, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"{len(segments)} segments, {total:.0f} km")
-    for s in segments:
-        print(f"  {s['id']:2d}  km {s['km_start']:5.0f}-{s['km_end']:5.0f}  {s['name']}")
+        json.dump(built, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"{len(built['segments'])} segments, {built['total_km']:.0f} km")
 
 
 if __name__ == "__main__":

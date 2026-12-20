@@ -30,6 +30,10 @@ Resources:
             Prefix: forecast/history/
             Status: Enabled
             ExpirationInDays: 30
+          - Id: expire-weather-cache
+            Prefix: weather/
+            Status: Enabled
+            ExpirationInDays: 2
 
   IngestFunction:
     Type: AWS::Serverless::Function
@@ -49,8 +53,15 @@ Resources:
     Properties:
       Handler: kabniklein.app.api_handler
       Policies:
-        - S3ReadPolicy: { BucketName: !Ref ForecastBucket }
+        - S3CrudPolicy: { BucketName: !Ref ForecastBucket }
+        - Statement:
+            - Effect: Allow
+              Action: [geo-places:Geocode, geo-places:ReverseGeocode, geo-routes:CalculateRoutes]
+              Resource: "*"
       Events:
+        Plan:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /api/plan, Method: GET }
         Page:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Path: /, Method: GET }

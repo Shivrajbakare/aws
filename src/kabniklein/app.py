@@ -4,6 +4,7 @@ ingest_handler  EventBridge Scheduler, hourly: fetch the forecast for every segm
 api_handler     API Gateway HTTP API: the web page, the live advisor and the fog-day replay
 """
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
@@ -19,7 +20,10 @@ LATEST_KEY = "forecast/latest.json"
 REPLAY_DATE = "2025-12-23"
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 
-_cache = {"at": 0, "doc": None}
+MAX_ROUTE_KM = 2500
+
+_cache: dict = {"at": 0, "doc": None}
+_plan_cache: dict = {}
 _s3 = None
 
 
@@ -100,6 +104,65 @@ def live(direction):
     }
 
 
+def _cached(key, build, memory_seconds):
+    """Memory -> S3 -> build. Caching is best effort: failures just mean rebuilding."""
+    hit = _plan_cache.get(key)
+    if hit and time.time() - hit[0] < memory_seconds:
+        return hit[1]
+    bucket = os.environ.get("BUCKET")
+    value = None
+    try:
+        value = json.loads(s3().get_object(Bucket=bucket, Key=key)["Body"].read())
+    except Exception:  # noqa: BLE001
+        value = build()
+        try:
+            s3().put_object(Bucket=bucket, Key=key, Body=json.dumps(value, separators=(",", ":")).encode(),
+                            ContentType="application/json")
+        except Exception:  # noqa: BLE001
+            log.warning("Could not cache %s", key, exc_info=True)
+    _plan_cache[key] = (time.time(), value)
+    return value
+
+
+def build_route(origin_text, destination_text):
+    from . import corridor, routing
+
+    origin = routing.geocode(origin_text)
+    destination = routing.geocode(destination_text)
+    if corridor.haversine_km([origin["lon"], origin["lat"]], [destination["lon"], destination["lat"]]) < 20:
+        raise routing.PlaceNotFound("Those two places are too close together. Pick two towns at least 20 km apart.")
+    coords, distance_km, duration_h = routing.route(origin, destination)
+    if distance_km > MAX_ROUTE_KM:
+        raise routing.PlaceNotFound(f"That route is {distance_km:.0f} km. Routes up to {MAX_ROUTE_KM} km are supported.")
+    speed = min(90, max(40, distance_km / duration_h)) if duration_h else 70
+    built = corridor.build(coords, f"{origin['name']} → {destination['name']}", round(speed),
+                           routing.name_points, attribution="Route: Amazon Location Service")
+    built["origin"], built["destination"] = origin, destination
+    return built
+
+
+def plan(origin_text, destination_text):
+    origin_text, destination_text = origin_text.strip()[:80], destination_text.strip()[:80]
+    if not origin_text or not destination_text:
+        raise ValueError("Enter both a starting point and a destination.")
+    key = hashlib.sha1(f"{origin_text.lower()}|{destination_text.lower()}".encode()).hexdigest()[:16]
+    corridor = _cached(f"routes/{key}.json", lambda: build_route(origin_text, destination_text), 86400)
+    now = now_ist()
+    grid = _cached(f"weather/{key}/{now.strftime('%Y-%m-%dT%H')}.json",
+                   lambda: model.build_grid(corridor, weather.forecast(corridor, days=3)), 1800)
+    start = (now + dt.timedelta(minutes=30 - now.minute % 30)).replace(second=0, microsecond=0)
+    return {
+        "mode": "live",
+        "title": f"Live forecast: {corridor['name']}",
+        "now": now.isoformat(timespec="minutes"),
+        "direction": "forward",
+        "corridor": corridor,
+        "grid": grid,
+        "observations": [],
+        **advise(corridor, grid, start, start + dt.timedelta(hours=20), "forward"),
+    }
+
+
 def replay(direction):
     corridor = model.load_corridor()
     with open(os.path.join(model.DATA_DIR, f"replay_{REPLAY_DATE}.json"), encoding="utf-8") as f:
@@ -141,6 +204,10 @@ def api_handler(event, context):
             return _response(200, live(direction))
         if route == "GET /api/replay":
             return _response(200, replay(direction), max_age=3600)
+        if route == "GET /api/plan":
+            return _response(200, plan(params.get("from", ""), params.get("to", "")), max_age=600)
+    except ValueError as error:  # includes PlaceNotFound: a problem with what the user typed
+        return _response(400, {"error": str(error)}, max_age=0)
     except Exception:  # noqa: BLE001
         log.exception("Request failed: %s", route)
         return _response(502, {"error": "Could not build the forecast right now. Try again in a minute."}, max_age=0)
