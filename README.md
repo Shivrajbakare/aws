@@ -1,109 +1,129 @@
-# 🔥 Angithi Alert
+# 🌫️ Kab Niklein? (When should we leave?)
 
-**Every winter in North India, people die in their sleep from carbon monoxide given off by coal angithis and heaters burning in closed rooms.** Most victims are elders, and their families find out the next morning.
+**Fog risk by the hour and by the kilometre, for Indian highways.**
 
-Angithi Alert is a Telegram bot that looks after a parent or grandparent through the night:
+**Live app:** https://prin83cua2.execute-api.ap-south-1.amazonaws.com/
 
-1. **🌙 Every night**, the elder gets a reminder in Hindi to put out the angithi and open a window. It comes as text plus a voice note, so it works for elders who don't read.
-2. **🌅 Every morning**, the elder gets a check-in with one big **"✅ मैं ठीक हूँ"** button.
-3. **🔔 No reply after 15 minutes:** a gentle nudge.
-4. **⚠️ No reply after 30 minutes:** every linked family member is alerted with what to do (call, send a neighbour, open windows, dial 112).
-5. **🚨 If the elder replies "theek nahi" or "help"**, the family is alerted immediately.
-6. **✅ When the elder replies**, the family gets a relief message.
+A family drives Delhi to Lucknow in January. They leave at 5 AM to beat the traffic, which puts them on the worst stretch of the expressway at the hour of lowest visibility. Their weather app gave a district warning for the day. Their maps app gave nothing. Nobody told them that **leaving at 10 AM would have meant zero kilometres of dense fog instead of 250**.
 
-Built for **WeMakeDevs × AWS Winter Hacks 2026** (Dec 17–20).
+Fog warnings in India are issued **per district, per day**. A driver's decision is **per route, per hour**. Kab Niklein closes that gap.
+
+## What it does
+
+Pick a direction and drag the departure slider. For every departure time, we drive the 528 km Delhi ⇄ Lucknow expressway corridor through the fog forecast and show:
+
+- **The least-fog departure time**, e.g. *"Leave at 10:00 instead of 05:00: dense-fog driving drops from 250 km to 0 km"*, also in Hindi.
+- **The trip as a line through a space-time heatmap.** Rows are 25 km road segments, columns are hours. Your car moves through both, so your trip is a diagonal line. Slide the departure time and watch the line leave the red.
+- **A map** coloured by the fog you'll meet *at the time you reach each stretch*.
+- **A replay of a real dense-fog morning (23 Dec 2025)**, with what airport visibility sensors actually measured shown next to our risk score.
+
+## Replay: does it actually work?
+
+On 23 Dec 2025, Delhi and Lucknow airports both recorded dense fog (48–97 m). Using only what the weather models forecast **at the time**:
+
+| Time | Lucknow airport measured | Our risk (0–100) |
+|---|---|---|
+| 03:00–05:00 | 48 m | 83–100 (dense) |
+| 06:00–08:00 | 97 m | 85–100 (dense) |
+| 09:00 | 499 m | 80 |
+| 10:00–11:00 | 804 m | 64 → 51 (falling) |
+| 12:00 | 1207 m | 41 |
+
+**Leaving Delhi at 05:00: 250 km in dense fog. Our recommendation, 10:00: 0 km in dense fog.**
+
+## What makes it different
+
+1. **Space and time together.** Weather apps show fog *here, now*. We simulate *your trip*: where you'll be, at what hour, and how fog slows you down, which keeps you in the fog longer.
+2. **A fix for the deadliest failure, the "false clear".** On the replay day the raw forecast said Delhi was at 10 km visibility at 10:00, while the airport measured 354 m. Real fog lingers after models say it has burned off, so our model only lets risk fall by 20% per hour during the morning burn-off window.
+3. **Honest uncertainty.** When forecast visibility and fog physics (dew-point spread, wind, time of night) disagree, the cell is hatched and **treated as risky, never as clear**.
+4. **No false promises.** This is a *visibility risk index*, not a crash predictor. India does not publish geolocated crash records, so no one can honestly claim a per-road crash probability. We say so on the page.
+5. **We never say "safe".** Lower risk is shown as "lower risk (not a guarantee)", always next to fog-driving advice, so a green result doesn't encourage speeding.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    S[EventBridge Scheduler<br/>every 5 min] --> T[Lambda: tick]
-    T --> D[(DynamoDB)]
-    T --> P[Amazon Polly<br/>Hindi voice]
-    T --> TG[Telegram Bot API]
-    T -. optional .-> SNS[Amazon SNS SMS]
-    U[Family web app] --> A[API Gateway HTTP API] --> L[Lambda: api]
-    L --> D
-    TG -- elder taps OK --> W[Lambda: webhook] --> D
+    EB[EventBridge Scheduler<br/>hourly] --> IN[Lambda: ingest]
+    IN -- 21 segment points --> OM[Open-Meteo forecast]
+    IN -- scored grid --> S3[(S3<br/>latest + 30-day history)]
+    U[Browser] --> APIGW[API Gateway<br/>HTTP API] --> API[Lambda: advisor]
+    API --> S3
+    API -- page + trip options --> U
 ```
 
-| AWS service | What it does here |
+| AWS service | Role |
 |---|---|
-| **EventBridge Scheduler** | Wakes the system every 5 minutes to send whatever is due |
-| **Lambda** (Python 3.12, arm64) | Scheduling logic, API, Telegram webhook |
-| **DynamoDB** | Households, linked chats, check-in state |
-| **Amazon Polly** (Kajal, hi-IN) | Turns every reminder into a Hindi voice note |
-| **API Gateway HTTP API** | Registration and status API for the family web app, plus the Telegram webhook |
-| **Amazon SNS** (optional) | SMS backup for family alerts |
-| **AWS SAM** | The whole stack as code: `sam deploy` |
+| **EventBridge Scheduler** | Runs the ingest every hour |
+| **Lambda** (Python 3.12, arm64) | Ingest + scoring; advisor API that simulates every departure time; serves the page |
+| **S3** | Latest scored forecast grid plus 30 days of history, for future calibration |
+| **API Gateway (HTTP API)** | Public endpoint for the page and the JSON API |
+| **AWS SAM** | Whole stack as code, deployed with `sam deploy` |
 
-**Why Telegram and not SMS?** SMS to Indian numbers needs TRAI DLT registration, which takes days. Telegram is free, instant, two-way (the OK button), and plays voice notes. SNS SMS is already wired in as a backup channel.
+## The model
 
-## Run the tests (no AWS account needed)
+For each segment and hour:
 
-```bash
-python -m unittest discover -s tests -v
-```
+- **Visibility risk:** forecast visibility mapped to 0–100 (≤200 m = 100, 500 m = 75, 1 km = 50, 2 km = 25, ≥8 km = 0).
+- **Physics risk:** radiation-fog ingredients: saturation (temperature minus dew point), calm wind, and time of night.
+- **Risk** = the higher of the two, then the **persistence buffer** during 06:00–14:00, then the **disagreement flag**.
+- Bands: **≥70 dense**, **45–70 fog**, **25–45 patchy**, **<25 lower risk**.
 
-## Deploy
+**Trip simulation:** 80 km/h base speed, slowed by up to 50% in fog. For each departure (every 30 minutes), we count km per band and total fog exposure.
 
-**Prerequisites:** an AWS account, [AWS CLI v2](https://aws.amazon.com/cli/) (`aws configure`, region `ap-south-1`), [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html), and Python 3.12.
-
-1. **Create the bot.** In Telegram, message **@BotFather**, send `/newbot`, and note the **token** and **username**.
-2. **Deploy:**
-   ```bash
-   sam build
-   sam deploy --guided --stack-name angithi-alert --region ap-south-1 --capabilities CAPABILITY_IAM
-   ```
-   Enter the bot token, the username, and a random `WebhookSecret` of at least 16 letters or digits.
-3. **Connect Telegram to your API**, using the `WebhookUrl` output from the deploy:
-   ```bash
-   python scripts/set_webhook.py --token <BOT_TOKEN> --url <WebhookUrl> --secret <WebhookSecret>
-   ```
-
-## Try it
-
-```powershell
-$api = "<ApiUrl output>"
-# Register Dadi. Use escalate_after_min 2 for a fast demo.
-$hh = Invoke-RestMethod -Method Post "$api/households" -ContentType "application/json" `
-      -Body '{"elder_name":"Dadi","language":"hi","night_time":"22:00","morning_time":"07:00","escalate_after_min":30}'
-$hh.elder_link    # open on the elder's phone
-$hh.family_link   # open on each family member's phone
-
-# Demo: trigger any step immediately
-Invoke-RestMethod -Method Post "$api/households/$($hh.household_id)/simulate" -ContentType "application/json" -Body '{"step":"morning"}'
-Invoke-RestMethod -Method Post "$api/households/$($hh.household_id)/simulate" -ContentType "application/json" -Body '{"step":"escalate"}'
-Invoke-RestMethod "$api/households/$($hh.household_id)"
-```
+**Recommendation:** the earliest departure with the least dense-fog km and fog exposure close to the best available. We don't push people into late-night driving to shave off a few km.
 
 ## API
 
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/households` | Register: `elder_name`, `language` (`hi`/`en`), `night_time`, `morning_time` (HH:MM IST), `escalate_after_min` (1–240), `family_phones` (optional, `+91…`) |
-| GET | `/households/{id}` | Status: `ok`, `waiting_for_reply`, `family_alerted`, `waiting_for_elder_to_link` |
-| POST | `/households/{id}/simulate` | Demo: `{"step": "night" \| "morning" \| "nudge" \| "escalate"}` |
-| POST | `/telegram/webhook` | Telegram updates (checked with a secret token) |
+| Endpoint | Returns |
+|---|---|
+| `GET /` | The web app |
+| `GET /api/forecast?direction=forward\|reverse` | Live grid, every departure option for the next 20 h, recommendation |
+| `GET /api/replay?direction=forward\|reverse` | The 23 Dec 2025 replay with airport observations |
 
-## Project layout
+## Run it
 
-```
-template.yaml            SAM: DynamoDB, HTTP API, 3 Lambdas, scheduler
-src/angithi/core.py      pure scheduling rules (what is due, and when)
-src/angithi/app.py       Lambda handlers
-src/angithi/notifier.py  Telegram + Polly + SNS sending
-src/angithi/store.py     DynamoDB access (+ in-memory store for tests)
-src/angithi/messages.py  Hindi and English text
-tests/                   end-to-end tests with fake Telegram/Polly
+```bash
+python -m unittest discover -s tests -v      # model + API tests, no AWS needed
+python scripts/local_server.py               # http://localhost:8000
 ```
 
-## Known limits (hackathon scope)
+Deploy (AWS CLI + SAM CLI configured, region ap-south-1):
 
-- The scheduler scans the table every 5 minutes. That's fine for thousands of households; a time-bucket index would be needed beyond that.
-- Anyone with a household ID can read its status, and the IDs are random 10-character hex strings. Production would add login (Cognito).
-- The bot token is passed as a NoEcho parameter. Production would keep it in Secrets Manager.
+```bash
+sam build
+sam deploy --stack-name kab-niklein --region ap-south-1 --resolve-s3 --capabilities CAPABILITY_IAM
+aws lambda invoke --function-name <IngestFunctionName output> out.json   # store the first forecast
+```
+
+Rebuild the data:
+
+```bash
+python scripts/build_corridor.py route.json src/kabniklein/data/corridor.json   # see the script for the OSRM URL
+python scripts/build_replay.py 2025-12-23
+```
+
+## Limitations (stated honestly)
+
+- **It predicts visibility, not crashes.** Any claim about crash reduction would be unsupported.
+- **Forecast resolution:** the weather models are coarser than a 25 km segment, and fog is very local. That's why we flag disagreement instead of hiding it.
+- **Satellite data isn't used yet:** INSAT-3D's 4 km / 30 min fog product (MOSDAC) is the natural next data layer, and it needs registration.
+- **Ground truth is sparse:** only Delhi and Lucknow airports publish METAR on this corridor.
+- **One corridor for now.** The pipeline is corridor-agnostic: any OSRM route can be segmented with `build_corridor.py`.
+
+## What's next
+
+- More corridors (NH-44 Punjab, Delhi–Jaipur, Guwahati), using the same pipeline.
+- INSAT-3D fog product for "fog now" nowcasting.
+- **Fleet mode:** dispatch recommendations for bus and truck operators.
+- A Telegram bot with Hindi voice notes (Amazon Polly) for truck drivers, with an alert the night before a saved trip.
+
+## Data and credits
+
+- Weather: [Open-Meteo](https://open-meteo.com/) forecast and historical-forecast APIs (CC BY 4.0)
+- Route: © OpenStreetMap contributors (ODbL), routed with OSRM
+- Airport visibility: METAR via the Iowa Environmental Mesonet
+- Built for **WeMakeDevs × AWS Winter Hacks 2026** by team **Nexora**
 
 ## AI tools used
 
-Built with help from Claude Code (Anthropic) for scaffolding, code and tests.
+Claude Code (Anthropic) helped with code, tests and documentation.
