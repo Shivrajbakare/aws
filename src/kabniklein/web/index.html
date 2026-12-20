@@ -15,6 +15,7 @@
   --sign: #0d5c3d; --sign-ink: #ffffff; --sign-soft: #e3efe8;
   --dense: #b42318; --fog: #d9730d; --patchy: #e9c46a; --lower: #e7e1d5; --unknown: #c4bcae;
   --trip: #1f1c17; --best: #0d5c3d; --warn-bg: #fbf0e2;
+  --s1: #257de0; --s2: #f47230; /* chart series: Model A / forecast, Model B (never green: B is not "the good one") */
   --serif: "Fraunces", Georgia, serif; --sans: "IBM Plex Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
 }
 @media (prefers-color-scheme: dark) {
@@ -22,12 +23,14 @@
     --paper: #15130f; --surface: #1d1a15; --ink: #efe9df; --ink-2: #a99f91; --rule: #342e26;
     --sign: #3dbb82; --sign-ink: #0b1f15; --sign-soft: #1b2a22;
     --lower: #2b271f; --unknown: #4b453b; --trip: #efe9df; --best: #49c98f; --warn-bg: #2a2015;
+    --s1: #338ced; --s2: #e76624;
   }
 }
 :root[data-theme="dark"] {
   --paper: #15130f; --surface: #1d1a15; --ink: #efe9df; --ink-2: #a99f91; --rule: #342e26;
   --sign: #3dbb82; --sign-ink: #0b1f15; --sign-soft: #1b2a22;
   --lower: #2b271f; --unknown: #4b453b; --trip: #efe9df; --best: #49c98f; --warn-bg: #2a2015;
+  --s1: #338ced; --s2: #e76624;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -132,7 +135,69 @@ table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--rule); }
 th { font: 600 12px var(--sans); color: var(--ink-2); text-transform: uppercase; letter-spacing: .06em; }
 td.num { font-family: var(--mono); }
+.verify { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 0 0 14px; }
+.verify div { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+.verify b { display: block; font: 500 22px/1.2 var(--mono); }
 .dot { display: inline-block; min-width: 34px; text-align: center; padding: 1px 6px; border-radius: 4px; font: 500 12px var(--mono); color: #fff; }
+
+/* prediction accuracy */
+.acc-controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: end; background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; padding: 12px 14px; margin-top: 4px; }
+.acc-controls .grp { display: flex; flex-direction: column; gap: 4px; }
+.acc-controls .grp > span { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.acc-controls .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.acc-controls select, .acc-controls input[type=date] { font: 15px var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 7px 8px; min-height: 38px; }
+.acc-source { background: var(--surface); border: 1px solid var(--rule); border-left: 4px solid var(--ink-2); border-radius: 8px; padding: 12px 14px; margin: 16px 0 0; font-size: 14px; }
+.acc-source b.t { display: block; font-size: 15px; margin-bottom: 4px; }
+.acc-source ul { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); }
+.acc-source .cov { margin-top: 8px; font-family: var(--mono); font-size: 13px; }
+.acc-empty { background: var(--warn-bg); border-radius: 12px; padding: 18px; margin: 16px 0; }
+.acc-empty h3 { font: 650 22px/1.2 var(--serif); margin: 0 0 6px; }
+.acc-empty p { margin: 0 0 8px; max-width: 720px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin: 16px 0 4px; }
+.kpi { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; }
+.kpi .k { font: 600 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.kpi .v { font: 500 30px/1.15 var(--mono); letter-spacing: -0.02em; margin: 4px 0 2px; }
+.kpi .s { font-size: 13px; color: var(--ink-2); }
+.kpi.alarm { border-color: var(--dense); }
+.kpi.alarm .k { color: var(--dense); }
+.small-flag { display: inline-block; font: 600 11px var(--sans); letter-spacing: .04em; text-transform: uppercase; border: 1px solid var(--rule); border-radius: 4px; padding: 0 5px; color: var(--ink-2); margin-left: 4px; }
+.chart { position: relative; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 6px 4px; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .grid line { stroke: var(--rule); stroke-width: 1; }
+.chart .axis text, .chart text.lab { fill: var(--ink-2); font: 11px var(--sans); }
+.chart text.ref { fill: var(--ink-2); font: 600 11px var(--sans); }
+.chart .xhair { stroke: var(--ink-2); stroke-width: 1; }
+.tip { position: absolute; pointer-events: none; z-index: 5; background: var(--ink); color: var(--paper); font: 13px/1.4 var(--sans); padding: 7px 9px; border-radius: 6px; max-width: 260px; box-shadow: 0 6px 18px rgba(0,0,0,.2); }
+.tip b { font-weight: 600; }
+.chart-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 8px; }
+.key { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.key i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+.key i.dot { width: 10px; height: 10px; border-radius: 50%; }
+details.tv { margin-top: 8px; font-size: 14px; }
+details.tv summary { cursor: pointer; color: var(--sign); }
+details.tv .scroll { max-height: 320px; overflow: auto; margin-top: 6px; }
+.cm { display: grid; grid-template-columns: auto 1fr 1fr; gap: 4px; max-width: 520px; font-size: 14px; }
+.cm > div { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; }
+.cm .h { background: none; border: 0; font: 600 12px var(--sans); color: var(--ink-2); text-transform: uppercase; letter-spacing: .06em; display: flex; align-items: end; padding: 4px; }
+.cm b { display: block; font: 500 26px/1.1 var(--mono); }
+.cm .bad { border-color: var(--dense); }
+.cm .bad small { color: var(--dense); font-weight: 600; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 12px; }
+.metrics div { font-size: 13px; color: var(--ink-2); border-top: 1px solid var(--rule); padding-top: 6px; }
+.metrics b { display: block; color: var(--ink); font: 500 18px var(--mono); }
+.verdict { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 12px 14px; margin-top: 12px; max-width: 760px; }
+.verdict p { margin: 0 0 6px; }
+.src-badge { display: inline-block; margin: 0 0 6px; font: 600 12px/1 var(--sans); letter-spacing: .04em; padding: 5px 8px; border-radius: 4px; border: 1px solid var(--ink-2); color: var(--ink-2); }
+.src-badge.src-live { border-color: var(--sign); color: var(--sign); }
+table.diff caption { caption-side: top; text-align: left; font-size: 13px; color: var(--ink-2); padding: 0 0 6px; }
+tr.hl td { font-weight: 600; }
+tr.drill { cursor: pointer; }
+tr.drill:hover td, tr.drill:focus td { background: var(--sign-soft); outline: none; }
+.fails { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+.fails li { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 9px 11px; font-size: 14px; }
+.fails li.md { border-left: 4px solid var(--dense); }
+.fails code { font: 12px var(--mono); color: var(--ink-2); word-break: break-all; }
+@media (max-width: 560px) { .kpi .v { font-size: 26px; } .cm b { font-size: 22px; } }
 
 footer { border-top: 2px solid var(--ink); margin-top: 18px; padding: 18px 0 40px; font-size: 14px; color: var(--ink-2); }
 footer p { max-width: 760px; margin: 0 0 10px; }
@@ -145,6 +210,7 @@ footer p { max-width: 760px; margin: 0 0 10px; }
     <nav class="tabs" aria-label="Mode">
       <button id="m-live" aria-pressed="true">Plan a trip</button>
       <button id="m-replay" aria-pressed="false">A real fog day</button>
+      <button id="m-accuracy" aria-pressed="false">Prediction accuracy</button>
     </nav>
   </header>
 
@@ -215,21 +281,24 @@ footer p { max-width: 760px; margin: 0 0 10px; }
 
     <section class="block">
       <h2>How we worked it out</h2>
-      <p class="hint">Rows are stretches of road, columns are hours. Your car moves down and across at the same time, so a trip is a slanted line. <b>Solid</b> is the time you picked; <b style="color:var(--best)">dashed green</b> is the best time; <b>dotted</b> is the fog-break plan. Hatched cells are hours where the forecast and the fog physics disagree; we count those as foggy, never clear.</p>
+      <p class="hint">Rows are stretches of road, columns are hours. Your car moves down and across at the same time, so a trip is a slanted line. <b>Solid</b> is the time you picked; <b style="color:var(--best)">dashed green</b> is the best time; <b>dotted</b> is the fog-break plan. Hatched cells are hours where the forecast and the fog physics disagree, or a value is missing; we never show those as lower risk.</p>
       <div class="heat-wrap"><svg id="heat" role="img" aria-label="Fog risk for each stretch of road, hour by hour"></svg></div>
       <div class="legend" id="legend"></div>
     </section>
 
     <section class="block" id="check-block" hidden>
-      <h2>Did it work? The airports say yes</h2>
+      <h2>Check it against the airports</h2>
       <p class="hint" id="check-note"></p>
+      <div class="verify" id="verify"></div>
       <div style="overflow-x:auto"><table id="check"></table></div>
     </section>
   </main>
 
+  <div id="accuracy" hidden></div>
+
   <footer>
     <p><b>What this is, and isn't.</b> Kab Niklein gives a visibility risk score, not a crash prediction. India doesn't publish crash locations, so nobody can honestly put a crash probability on a stretch of road. "Lower risk" never means safe: in fog, use low beam and fog lights, keep three times your usual gap, and never stop on the carriageway.</p>
-    <p><b>Built on AWS.</b> Amazon Location Service finds your places and the road route, and names the towns along it. Lambda cuts the route into stretches and scores the fog forecast hour by hour. Amazon Polly reads the advice in Hindi. S3 caches routes and forecasts, API Gateway serves it all, and EventBridge Scheduler refreshes the forecast every hour.</p>
+    <p><b>Built on AWS.</b> Amazon Location Service finds your places and the road route, and names the towns along it. Lambda cuts the route into stretches and scores the fog forecast hour by hour. Amazon Polly reads the advice in Hindi. S3 caches routes and forecasts, API Gateway serves it all, and EventBridge Scheduler refreshes the forecast every hour. A second scheduled Lambda archives each hour's forecast for the Delhi and Lucknow airports in S3 and checks it against their METAR reports once the hour has passed: that is the Prediction accuracy tab.</p>
     <p>Weather: <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Replay route © OpenStreetMap contributors. Airport visibility: METAR via Iowa Environmental Mesonet. Made by team Nexora for WeMakeDevs × AWS Winter Hacks 2026.</p>
   </footer>
 </div>
@@ -257,17 +326,36 @@ function clock(s) {
   const ap = h < 12 ? "am" : "pm"; h = h % 12 || 12;
   return `${h}:${m} ${ap}`;
 }
+// Days after "today" (live: the server's current IST date; replay: the replay day).
+function dayOffset(s) {
+  if (!state.data) return 0;
+  const base = (state.data.now || state.data.options[0].depart).slice(0, 10);
+  return Math.round((ms(s.slice(0, 10) + "T00:00") - ms(base + "T00:00")) / 864e5);
+}
 function dayWord(s) {
-  if (!state.data) return "";
-  const first = state.data.options[0].depart.slice(0, 10);
-  return s.slice(0, 10) === first ? "" : " (next day)";
+  const n = dayOffset(s);
+  if (n <= 0) return "";
+  if (state.mode === "live") return n === 1 ? " tomorrow" : n === 2 ? " the day after tomorrow" : ` (in ${n} days)`;
+  return n === 1 ? " (next day)" : ` (${n} days later)`;
 }
 function hindiTime(s) {
   const h24 = +s.slice(11, 13), m = +s.slice(14, 16);
   const part = h24 < 4 ? "रात" : h24 < 12 ? "सुबह" : h24 < 16 ? "दोपहर" : h24 < 20 ? "शाम" : "रात";
-  const h = h24 % 12 || 12;
-  return m ? `${part} ${h} बजकर ${m} मिनट` : `${part} ${h} बजे`;
+  const h = h24 % 12 || 12, n = state.mode === "live" ? dayOffset(s) : 0;
+  const day = n === 1 ? "कल " : n === 2 ? "परसों " : "";
+  return m ? `${day}${part} ${h} बजकर ${m} मिनट` : `${day}${part} ${h} बजे`;
 }
+// Where the thick fog is on a trip: "Etawah, Kannauj (about 6:10–7:40 am)".
+function worstStretch(trip) {
+  const segs = segOrder();
+  const dense = trip.legs.map((l, i) => ({ l, seg: segs[i] })).filter(x => x.l.band === "dense");
+  if (!dense.length) return "";
+  const names = [...new Set(dense.map(x => x.seg.name))];
+  const shown = names.length > 3 ? `${names[0]}, ${names[1]} … ${names[names.length - 1]}` : names.join(", ");
+  const a = dense[0].l.enter, b = dense[dense.length - 1].l.enter;
+  return a === b ? `${shown} (about ${clock(a)})` : `${shown} (about ${clock(a)}–${clock(b)})`;
+}
+const esc = v => String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const band = r => r == null ? "unknown" : r >= 70 ? "dense" : r >= 45 ? "fog" : r >= 25 ? "patchy" : "lower";
 const hours = h => h >= 1 ? `${Math.floor(h)} h${Math.round((h % 1) * 60) ? " " + Math.round((h % 1) * 60) + " min" : ""}` : `${Math.round(h * 60)} min`;
 
@@ -286,7 +374,7 @@ async function load() {
     const res = await fetch(url);
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The server didn't answer. Try again in a minute.");
     state.data = await res.json();
-    if (!state.data.options.length) throw new Error("No departure fits inside the forecast window for this route.");
+    if (!state.data.options.length) throw new Error("No departure fits inside the forecast window for this route. Very long trips can run past the 3-day forecast.");
     if (live) {
       const gps = $("from").dataset.ll || $("to").dataset.ll; // never put someone's GPS position in a shareable URL
       history.replaceState(null, "", gps ? "?" : `?from=${encodeURIComponent($("from").value)}&to=${encodeURIComponent($("to").value)}`);
@@ -324,30 +412,33 @@ function render() {
   if (!anyFog) {
     $("kicker").textContent = "Good news";
     $("headline").textContent = "No thick fog expected on this road.";
-    $("why").textContent = "That holds for any departure in the next 20 hours. Fog can still form locally after dark, so drive with care.";
+    $("why").textContent = "That holds for any departure in the next 20 hours. It's a forecast, not a guarantee: fog can form locally, especially after dark, so drive with care.";
   } else if (sel.depart !== best.depart && sel.km_by_band.dense > best.km_by_band.dense) {
     $("kicker").textContent = "Best time to leave";
     $("headline").replaceChildren("Leave at ", el("em", { textContent: clock(best.depart) }), ", not ", el("s", { textContent: clock(sel.depart) }), ".");
-    $("why").textContent = `You'd drive ${sel.km_by_band.dense} km in thick fog leaving at ${clock(sel.depart)}. Leaving at ${clock(best.depart)} brings that down to ${best.km_by_band.dense} km.`;
+    const where = worstStretch(sel);
+    $("why").textContent = `You'd drive ${sel.km_by_band.dense} km in thick fog leaving at ${clock(sel.depart)}${dayWord(sel.depart)}${where ? `, mostly near ${where}` : ""}. Leaving at ${clock(best.depart)}${dayWord(best.depart)} brings that down to ${best.km_by_band.dense} km.`;
   } else {
     $("kicker").textContent = "Best time to leave";
     $("headline").replaceChildren("Leave at ", el("em", { textContent: clock(best.depart) }), dayWord(best.depart) + ".");
-    const fogKm = best.km_by_band.dense + best.km_by_band.fog;
+    const fogKm = best.km_by_band.dense + best.km_by_band.fog, where = worstStretch(best);
     $("why").textContent = fogKm
-      ? `That's the least foggy start in the window: ${best.km_by_band.dense} km of thick fog and ${best.km_by_band.fog} km of fog on the way.`
-      : "That start keeps you out of the fog for the whole drive.";
+      ? `That's the least foggy start in the window: ${best.km_by_band.dense} km of thick fog${where ? ` (near ${where})` : ""} and ${best.km_by_band.fog} km of fog on the way.`
+      : `Little thick fog is forecast on the way if you leave then${best.km_by_band.patchy ? ` (patchy fog possible on ${best.km_by_band.patchy} km)` : ""}. It's a forecast, not a guarantee.`;
   }
-  $("meta").textContent = `${name} · ${Math.round(d.corridor.total_km)} km · arrive around ${clock(best.arrive)}${dayWord(best.arrive)}`;
+  $("meta").textContent = `${name} · ${Math.round(d.corridor.total_km)} km · arrive around ${clock(best.arrive)}${dayWord(best.arrive)}`
+    + (d.generated_at ? ` · forecast updated ${clock(d.generated_at)}${dayOffset(d.generated_at) < 0 ? " yesterday" : ""}` : "");
 
   // picked time
-  $("sel-time").textContent = clock(sel.depart);
+  $("sel-time").textContent = clock(sel.depart) + dayWord(sel.depart);
+  $("slider").setAttribute("aria-valuetext", `Leave at ${clock(sel.depart)}${dayWord(sel.depart)}: ${sel.km_by_band.dense} km of thick fog`);
   $("sel-arrive").textContent = `arrive around ${clock(sel.arrive)}${dayWord(sel.arrive)} · ${hours(sel.duration_h)} on the road (fog slows you down)`;
   drawRoad($("road-sel"), sel, null);
   const unc = sel.legs.filter(l => l.uncertain).length;
-  $("sel-unc").textContent = unc ? `On ${unc} of ${sel.legs.length} stretches the forecast and the fog physics disagree. We've counted those as foggy.` : "";
+  $("sel-unc").textContent = unc ? `On ${unc} of ${sel.legs.length} stretches the forecast and the fog physics disagree, or data is missing. We never show those as lower risk.` : "";
 
-  drawBreak(sel);
-  drawMap(sel);
+  drawBreak(sel, best);
+  try { drawMap(sel); } catch (e) { $("map").textContent = "The map couldn't load. Everything else on this page still works."; }
   drawHeat(sel, best);
   drawCheck();
 }
@@ -383,7 +474,7 @@ function drawRoad(container, trip, stop) {
     strip, tally);
 }
 
-function drawBreak(sel) {
+function drawBreak(sel, best) {
   const fb = sel.fog_break, block = $("break-block");
   if (!fb) {
     if (sel.km_by_band.dense > 0) {
@@ -400,7 +491,10 @@ function drawBreak(sel) {
   const s = fb.stop;
   block.hidden = false;
   $("break-title").textContent = `Have to leave at ${clock(sel.depart)}? Take a fog break.`;
-  $("break-text").textContent = `Drive the first ${s.km_from_start} km, then pull over near ${s.near} from ${clock(s.arrive)} to ${clock(s.resume)} while the fog lifts. You'd skip ${s.saves_dense_km} km of thick fog (${sel.km_by_band.dense} km → ${fb.km_by_band.dense} km) and still arrive around ${clock(fb.arrive)}${dayWord(fb.arrive)}.`;
+  let text = `Drive the first ${s.km_from_start} km, then wait near ${s.near} from ${clock(s.arrive)} to ${clock(s.resume)} while the fog lifts: at a dhaba, petrol pump, wayside facility or in town, never on the highway shoulder. You'd skip ${s.saves_dense_km} km of thick fog (${sel.km_by_band.dense} km → ${fb.km_by_band.dense} km) and arrive around ${clock(fb.arrive)}${dayWord(fb.arrive)}.`;
+  if (best && best.depart !== sel.depart && ms(best.arrive) <= ms(fb.arrive) && best.km_by_band.dense <= fb.km_by_band.dense)
+    text += ` If you can, leaving at ${clock(best.depart)}${dayWord(best.depart)} instead is better still: you'd arrive by ${clock(best.arrive)}${dayWord(best.arrive)} with ${best.km_by_band.dense} km of thick fog.`;
+  $("break-text").textContent = text;
   drawRoad($("road-break"), fb, s);
   loadStops(s);
 }
@@ -408,16 +502,21 @@ function drawBreak(sel) {
 async function loadStops(s) {
   const key = `${s.lat},${s.lon}`, list = $("stops");
   const show = rows => list.replaceChildren(...(rows.length ? rows.slice(0, 4).map(r =>
-    el("li", {}, el("b", { textContent: r.name }), el("small", { textContent: `${r.kind} · ${(r.distance_m / 1000).toFixed(1)} km from the highway point` })))
-    : [el("li", {}, el("small", { textContent: `No dhabas or petrol pumps listed within 8 km of ${s.near}. Plan to stop at the nearest town instead.` }))]));
+    el("li", {}, el("b", { textContent: r.name }), el("small", { textContent: `${r.kind}${r.distance_m != null ? ` · ${(r.distance_m / 1000).toFixed(1)} km away (straight line)` : ""}` })))
+    : [el("li", {}, el("small", { textContent: `No dhabas or petrol pumps listed within 8 km of ${s.near}. Plan to stop in the nearest town instead.` }))]),
+    ...(rows.length ? [el("li", {}, el("small", { textContent: "Distances are straight-line from the highway. On an expressway, check there's an exit or wayside facility before you count on a place." }))] : []));
   if (state.stopsCache[key]) return show(state.stopsCache[key]);
   list.replaceChildren(el("li", {}, el("small", { textContent: `Looking for dhabas and petrol pumps near ${s.near}…` })));
   try {
     const res = await fetch(`${API}/api/stops?lat=${s.lat}&lon=${s.lon}`);
+    if (!res.ok) throw new Error();
     const data = await res.json();
     state.stopsCache[key] = data.results || [];
     if (state.data.options[state.sel].fog_break?.stop === s) show(state.stopsCache[key]);
-  } catch { list.replaceChildren(); }
+  } catch {
+    if (state.data.options[state.sel].fog_break?.stop === s)
+      list.replaceChildren(el("li", {}, el("small", { textContent: `Couldn't look up dhabas and petrol pumps right now. Plan to stop in a town near ${s.near}, never on the highway shoulder.` })));
+  }
 }
 
 function drawMap(sel) {
@@ -471,10 +570,10 @@ function drawHeat(sel, best) {
   segs.forEach((seg, r) => {
     const y = top + r * cellH, obs = obsBySeg[seg.id];
     const label = seg.name.length > 15 ? seg.name.slice(0, 14) + "…" : seg.name;
-    s += `<text x="${labelW - 6}" y="${y + cellH / 2 + 4}" text-anchor="end">${obs ? "◆ " : ""}${label}</text>`;
+    s += `<text x="${labelW - 6}" y="${y + cellH / 2 + 4}" text-anchor="end">${obs ? "◆ " : ""}${esc(label)}</text>`;
     for (let c = 0; c < cols; c++) {
       const i = h0 + c, risk = g.risk[seg.id][i], b = band(risk), x = labelW + c * cellW;
-      s += `<rect x="${x}" y="${y}" width="${cellW - 1}" height="${cellH - 1}" fill="${BANDS[b].css}"><title>${seg.name}, ${clock(g.hours[i])}: ${BANDS[b].label.toLowerCase()} (score ${risk ?? "–"}, forecast visibility ${g.visibility_m[seg.id][i] ?? "–"} m)</title></rect>`;
+      s += `<rect x="${x}" y="${y}" width="${cellW - 1}" height="${cellH - 1}" fill="${BANDS[b].css}"><title>${esc(seg.name)}, ${clock(g.hours[i])}: ${BANDS[b].label.toLowerCase()} (score ${risk ?? "–"}, forecast visibility ${g.visibility_m[seg.id][i] ?? "–"} m)</title></rect>`;
       if (g.uncertain[seg.id][i] && b !== "dense") s += `<rect x="${x}" y="${y}" width="${cellW - 1}" height="${cellH - 1}" fill="url(#hatch)" pointer-events="none"/>`;
       if (obs && obs.visibility_m[i] != null) {
         const v = obs.visibility_m[i];
@@ -508,7 +607,18 @@ function drawCheck() {
   const d = state.data;
   if (!d.observations.length) return;
   const g = d.grid, [a, b] = d.observations, day = g.hours[24].slice(0, 10);
-  $("check-note").textContent = "What the airport visibility sensors (METAR) recorded, next to the score we gave the nearest stretch of road using only that day's forecast.";
+  $("check-note").textContent = "What the airport visibility sensors (METAR) recorded, next to the score we gave the nearest stretch of road using only the forecast available at the time. Two airports over two days is a small sample: this shows how the score behaved on one fog event, not proof that it is always right.";
+  const v = d.verification;
+  if (v) {
+    const pct = x => x == null ? "–" : Math.round(x * 100) + "%";
+    const card = (title, big, small) => el("div", {}, el("small", { textContent: title }), el("b", { textContent: big }), el("small", { textContent: small }));
+    const p = v.pooled;
+    $("verify").replaceChildren(
+      card("Thick fog (< 200 m) measured", `${pct(p.dense.pod)} caught`, `${p.dense.hits} of ${p.dense.hits + p.dense.misses} hours scored 70+ (both airports)`),
+      card("Thick-fog warnings", `${pct(p.dense.far)} false alarms`, `${p.dense.false_alarms} of ${p.dense.hits + p.dense.false_alarms} warned hours had more than 200 m`),
+      card("Any fog (< 1 km) measured", `${pct(p.fog.pod)} caught`, `${p.fog.hits} of ${p.fog.hits + p.fog.misses} hours scored 45+`),
+      ...v.stations.map(st => card(st.name, `${pct(st.dense.pod)} caught`, `thick fog: ${st.dense.hits} hits, ${st.dense.misses} misses, ${st.dense.false_alarms} false alarms`)));
+  }
   const head = el("tr", {}, ...["Time", a.name, "Our score", b.name, "Our score"].map(t => el("th", { textContent: t })));
   const rows = g.hours.map((h, i) => [h, i]).filter(([h]) => h.startsWith(day) && +h.slice(11, 13) >= 3 && +h.slice(11, 13) <= 12)
     .map(([h, i]) => {
@@ -531,7 +641,7 @@ function hindiAdvice() {
   else if (sel.depart !== best.depart && sel.km_by_band.dense > best.km_by_band.dense)
     t = `${hindiTime(sel.depart)} मत निकलिए। ${hindiTime(best.depart)} निकलिए। घने कोहरे वाला रास्ता ${sel.km_by_band.dense} किलोमीटर से घटकर ${best.km_by_band.dense} किलोमीटर रह जाएगा।`;
   else t = `${hindiTime(best.depart)} निकलना सबसे अच्छा है। रास्ते में घना कोहरा ${best.km_by_band.dense} किलोमीटर।`;
-  if (sel.fog_break) { const s = sel.fog_break.stop; t += ` अगर जल्दी निकलना ज़रूरी है, तो ${s.near} के पास ${hindiTime(s.arrive)} से ${hindiTime(s.resume)} तक रुक जाइए।`; }
+  if (sel.fog_break) { const s = sel.fog_break.stop; t += ` अगर जल्दी निकलना ज़रूरी है, तो ${s.near} के पास किसी ढाबे या पेट्रोल पंप पर ${hindiTime(s.arrive)} से ${hindiTime(s.resume)} तक रुकिए, सड़क किनारे नहीं।`; }
   return t + " कोहरे में लो बीम और फॉग लाइट जलाइए, और दूरी बनाए रखिए।";
 }
 $("speak").onclick = async () => {
@@ -541,6 +651,7 @@ $("speak").onclick = async () => {
   try {
     const res = await fetch(`${API}/api/speak?text=${encodeURIComponent(hindiAdvice().slice(0, 400))}`);
     if (!res.ok) throw new Error();
+    if (audio.src) URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(await res.blob());
     await audio.play();
     btn.textContent = "■ Stop";
@@ -553,7 +664,12 @@ $("share").onclick = async () => {
   const pick = state.mode === "replay" ? best : (sel.km_by_band.dense > best.km_by_band.dense ? best : sel);
   const gps = $("from").dataset.ll || $("to").dataset.ll;
   const url = state.mode === "replay" ? location.origin + location.pathname + "?mode=replay" : (gps ? location.origin + location.pathname : location.href);
-  const text = `Fog check for ${d.corridor.name}: I'm leaving at ${clock(pick.depart)} and should reach around ${clock(pick.arrive)}. Thick fog on the way: ${pick.km_by_band.dense} km. Checked on Kab Niklein`;
+  const brk = pick === sel && sel.fog_break ? sel.fog_break : null;
+  const arrive = brk ? brk.arrive : pick.arrive;
+  let text = `Fog check for ${d.corridor.name}: I'm leaving at ${clock(pick.depart)}${dayWord(pick.depart)} and should reach around ${clock(arrive)}${dayWord(arrive)}.`;
+  text += brk ? ` I'll wait out the fog near ${brk.stop.near} (${clock(brk.stop.arrive)}–${clock(brk.stop.resume)}). Thick fog on the way: ${brk.km_by_band.dense} km.`
+              : ` Thick fog on the way: ${pick.km_by_band.dense} km.`;
+  text += " (Forecast estimate, not a guarantee.) Checked on Kab Niklein";
   try {
     if (navigator.share) await navigator.share({ title: "Kab Niklein?", text, url });
     else window.open(`https://wa.me/?text=${encodeURIComponent(text + " " + url)}`, "_blank", "noopener");
@@ -562,8 +678,9 @@ $("share").onclick = async () => {
 
 // ---------- controls
 function press(on, off) { $(on).setAttribute("aria-pressed", "true"); $(off).setAttribute("aria-pressed", "false"); }
-$("m-live").onclick = () => { state.mode = "live"; press("m-live", "m-replay"); load(); };
-$("m-replay").onclick = () => { state.mode = "replay"; press("m-replay", "m-live"); load(); };
+function leaveAccuracy() { $("accuracy").hidden = true; $("m-accuracy").setAttribute("aria-pressed", "false"); }
+$("m-live").onclick = () => { leaveAccuracy(); state.mode = "live"; press("m-live", "m-replay"); load(); };
+$("m-replay").onclick = () => { leaveAccuracy(); state.mode = "replay"; press("m-replay", "m-live"); load(); };
 $("d-fwd").onclick = () => { state.direction = "forward"; press("d-fwd", "d-rev"); load(); };
 $("d-rev").onclick = () => { state.direction = "reverse"; press("d-rev", "d-fwd"); load(); };
 $("slider").oninput = e => { state.sel = +e.target.value; render(); };
@@ -644,7 +761,8 @@ const qs = new URLSearchParams(location.search);
 if (qs.get("from")) $("from").value = qs.get("from");
 if (qs.get("to")) $("to").value = qs.get("to");
 if (qs.get("mode") === "replay") { state.mode = "replay"; press("m-replay", "m-live"); }
-load();
+if (qs.get("mode") !== "accuracy") load();
 </script>
+<script src="accuracy.js"></script>
 </body>
 </html>

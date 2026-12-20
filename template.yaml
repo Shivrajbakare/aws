@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Kab Niklein? - fog departure-time advisor for the Delhi-Lucknow expressway corridor.
-  Built for WeMakeDevs x AWS Winter Hacks 2026.
+  Kab Niklein? - fog departure-time advisor for road trips in India (featured corridor:
+  Delhi-Lucknow, refreshed hourly), with an archive that checks its forecasts against airport
+  observations. Built for WeMakeDevs x AWS Winter Hacks 2026.
 
 Globals:
   Function:
@@ -34,6 +35,21 @@ Resources:
             Prefix: weather/
             Status: Enabled
             ExpirationInDays: 2
+          - Id: expire-route-cache
+            Prefix: routes/
+            Status: Enabled
+            ExpirationInDays: 30
+          - Id: expire-audio-cache
+            Prefix: audio/
+            Status: Enabled
+            ExpirationInDays: 30
+          # Raw hourly forecast snapshots for validation (~15 KB each). The pairs files keep every
+          # field the dashboard scores, so the snapshots only need to outlive one winter and the
+          # next. validation/observations/ and validation/pairs/ are kept: a few MB a year.
+          - Id: expire-validation-snapshots
+            Prefix: validation/forecasts/
+            Status: Enabled
+            ExpirationInDays: 400
 
   IngestFunction:
     Type: AWS::Serverless::Function
@@ -41,19 +57,39 @@ Resources:
       Handler: kabniklein.app.ingest_handler
       Timeout: 60
       Policies:
-        - S3CrudPolicy: { BucketName: !Ref ForecastBucket }
+        - S3WritePolicy: { BucketName: !Ref ForecastBucket }
       Events:
         Hourly:
           Type: ScheduleV2
           Properties:
             ScheduleExpression: rate(1 hour)
 
+  # Archives each hour's forecast for the two METAR airports (Delhi VIDP, Lucknow VILK), collects
+  # their METAR reports from Iowa Environmental Mesonet (aviationweather.gov as fallback), and pairs
+  # each forecast hour with the report once the hour is 3 h old. Idempotent: safe to rerun.
+  # Cost: 24 short runs a day and a few hundred small S3 requests: well inside the free tier.
+  ValidationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: kabniklein.app.validation_handler
+      Timeout: 120
+      Policies:
+        - S3ReadPolicy: { BucketName: !Ref ForecastBucket }
+        - S3WritePolicy: { BucketName: !Ref ForecastBucket }
+      Events:
+        Hourly:
+          Type: ScheduleV2
+          Properties:
+            # 20 past the hour: after the METAR at :00 has reached the archives
+            ScheduleExpression: cron(20 * * * ? *)
+
   ApiFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: kabniklein.app.api_handler
       Policies:
-        - S3CrudPolicy: { BucketName: !Ref ForecastBucket }
+        - S3ReadPolicy: { BucketName: !Ref ForecastBucket }
+        - S3WritePolicy: { BucketName: !Ref ForecastBucket }
         - Statement:
             - Effect: Allow
               Action: [geo-places:Geocode, geo-places:ReverseGeocode, geo-places:Suggest,
@@ -81,10 +117,35 @@ Resources:
         Replay:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Path: /api/replay, Method: GET }
+        Accuracy:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /api/accuracy, Method: GET }
+        AccuracyScript:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /accuracy.js, Method: GET }
 
   Api:
     Type: AWS::Serverless::HttpApi
     Properties:
+      # Every uncached plan costs ~25-45 Amazon Location requests and every voice request a
+      # Polly call, and the API is public. These stage-wide limits cap the bill if someone
+      # scripts it (HTTP APIs can't use AWS WAF; per-client limits need CloudFront + WAF).
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+      RouteSettings:
+        "GET /api/plan":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "GET /api/speak":
+          ThrottlingBurstLimit: 3
+          ThrottlingRateLimit: 1
+        "GET /api/stops":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+        "GET /api/accuracy":
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
       CorsConfiguration:
         AllowOrigins: ["*"]
         AllowMethods: [GET]
@@ -96,3 +157,6 @@ Outputs:
   IngestFunctionName:
     Description: Run once after the first deploy to store a forecast
     Value: !Ref IngestFunction
+  ValidationFunctionName:
+    Description: Archives forecasts and METAR reports hourly for the accuracy dashboard
+    Value: !Ref ValidationFunction

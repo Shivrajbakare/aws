@@ -77,9 +77,14 @@ class AdvisorTest(unittest.TestCase):
         options = model.departure_options(self.corridor, self.grid, self.start.replace(hour=4), self.start.replace(hour=16))
         best = model.recommend(options)
         self.assertEqual(best["km_by_band"]["dense"], 0)
-        # fog lingers (persistence buffer) until 14:00, then it is dry: pick the first fully clear slot,
-        # not the last option in the window
-        self.assertEqual(best["depart"], "2025-12-23T15:00")
+        # fog lingers (persistence buffer, 26 at 14:00, 0 at 15:00): pick the first slot whose every
+        # stretch is lower risk at the moment the car reaches it, not the last option in the window.
+        # Risk is read at each stretch's midpoint time, interpolated between hours, so leaving at
+        # 14:00 meets risks of about 21, 13, 3 and 0 (it was 15:00 when the whole first hour used 26).
+        self.assertEqual(best["depart"], "2025-12-23T14:00")
+        self.assertTrue(all(leg["band"] == "lower" for leg in best["legs"]))
+        earlier = next(o for o in options if o["depart"] == "2025-12-23T13:30")
+        self.assertTrue(any(leg["band"] != "lower" for leg in earlier["legs"]))
         self.assertNotEqual(best["depart"], options[-1]["depart"])
 
     def test_fog_break_drives_the_clear_part_then_waits(self):
