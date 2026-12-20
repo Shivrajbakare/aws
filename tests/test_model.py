@@ -108,6 +108,15 @@ class CorridorTest(unittest.TestCase):
         self.assertEqual(corridor.segment_length_for(500), 25)
         self.assertEqual(corridor.segment_length_for(2000), 50)
 
+    def test_gps_points_are_recognised(self):
+        from kabniklein import routing
+        self.assertEqual(routing.parse_point("28.6139,77.2090"), (28.6139, 77.209))
+        self.assertEqual(routing.parse_point(" 26.85 , 80.95 "), (26.85, 80.95))
+        self.assertIsNone(routing.parse_point("Connaught Place, New Delhi"))
+        self.assertIsNone(routing.parse_point("Sector 18"))
+        with self.assertRaises(routing.PlaceNotFound):
+            routing.parse_point("51.5,-0.12")  # London
+
     def test_namer_failure_falls_back_to_km_labels(self):
         from kabniklein import corridor
 

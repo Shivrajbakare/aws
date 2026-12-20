@@ -15,6 +15,7 @@ Type any **From** and **To** in India (Amritsar → Patna, Chandigarh → Delhi,
 - **The least-fog departure time**, e.g. *"Leave at 10:00 instead of 05:00: dense-fog driving drops from 250 km to 0 km"*, also in Hindi.
 - **The trip as a line through a space-time heatmap.** Rows are 25 km road segments, columns are hours. Your car moves through both, so your trip is a diagonal line. Slide the departure time and watch the line leave the red.
 - **A map** coloured by the fog you'll meet *at the time you reach each stretch*.
+- **Exact pickup points, like ride-hailing apps:** tap **📍 My location** to start from your phone's GPS, or type any address or landmark ("Kanpur Central Station Gate 1", "Hazratganj") and pick from live suggestions (Amazon Location Suggest, biased to where you are). Your GPS position is never put in the link or cached in S3.
 - **A shareable link** for every trip (`?mode=live&from=Delhi&to=Jaipur`).
 - **A replay of a real dense-fog morning (23 Dec 2025, Delhi ⇄ Lucknow)**, with what airport visibility sensors actually measured shown next to our risk score.
 
@@ -53,7 +54,7 @@ flowchart LR
 
 | AWS service | Role |
 |---|---|
-| **Amazon Location Service** | Finds places (Geocode), calculates the road route (Routes), names the town at each 25 km stretch (ReverseGeocode) |
+| **Amazon Location Service** | Type-ahead for addresses and landmarks (Suggest), finds places (Geocode), names your GPS position and the town at each stretch (ReverseGeocode), calculates the road route (Routes) |
 | **EventBridge Scheduler** | Refreshes the featured Delhi–Lucknow corridor every hour (30-day forecast history for calibration) |
 | **Lambda** (Python 3.12, arm64) | Cuts routes into segments, scores the fog forecast, simulates every departure time, serves the page |
 | **S3** | Caches routes (a repeat search skips Amazon Location) and each route's hourly forecast; keeps forecast history |
@@ -78,7 +79,8 @@ For each segment and hour:
 | Endpoint | Returns |
 |---|---|
 | `GET /` | The web app |
-| `GET /api/plan?from=Delhi&to=Jaipur` | Any route in India (up to 2,500 km): segments, fog grid, every departure option for the next 20 h, recommendation |
+| `GET /api/suggest?q=kanpur central&near=lat,lon` | Address and landmark suggestions |
+| `GET /api/plan?from=Delhi&to=Jaipur` (or `from=28.61,77.21` for GPS) | Any route in India (up to 2,500 km): segments, fog grid, every departure option for the next 20 h, recommendation |
 | `GET /api/forecast?direction=forward\|reverse` | The featured Delhi–Lucknow corridor (refreshed hourly) |
 | `GET /api/replay?direction=forward\|reverse` | The 23 Dec 2025 replay with airport observations |
 

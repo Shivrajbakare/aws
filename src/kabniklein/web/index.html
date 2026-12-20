@@ -70,6 +70,16 @@ h2 { font-size: 17px; margin: 0 0 10px; }
 .primary:disabled { opacity: .6; cursor: wait; }
 .ghost { font: inherit; font-size: 18px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; min-height: 44px; }
 .try { margin: -4px 0 14px; font-size: 14px; }
+.field { position: relative; display: flex; gap: 6px; }
+.field input { flex: 1; min-width: 0; }
+.small { font-size: 13px; white-space: nowrap; padding: 8px 10px; }
+.sugg { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 1000; list-style: none; margin: 0; padding: 4px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; max-height: 280px; overflow-y: auto;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.sugg li { padding: 9px 10px; border-radius: 7px; cursor: pointer; color: var(--ink); font-size: 14px; }
+.sugg li:hover, .sugg li:focus { background: var(--bg); outline: none; }
+.sugg li b { display: block; font-weight: 600; }
+.sugg li span { color: var(--muted); font-size: 12px; }
 .try a, footer a { color: var(--accent); }
 </style>
 </head>
@@ -92,17 +102,17 @@ h2 { font-size: 17px; margin: 0 0 10px; }
   </div>
 
   <form id="plan-form" class="card plan" hidden>
-    <label>From<input id="from" list="cities" value="Delhi" autocomplete="off" required maxlength="80"></label>
+    <label>From
+      <span class="field">
+        <input id="from" value="Delhi" autocomplete="off" required maxlength="160" placeholder="City, address or landmark">
+        <button type="button" id="locate" class="ghost small" title="Use my current location">📍 My location</button>
+      </span>
+    </label>
     <button type="button" id="swap" class="ghost" aria-label="Swap from and to">⇄</button>
-    <label>To<input id="to" list="cities" value="Lucknow" autocomplete="off" required maxlength="80"></label>
+    <label>To
+      <span class="field"><input id="to" value="Lucknow" autocomplete="off" required maxlength="160" placeholder="City, address or landmark"></span>
+    </label>
     <button type="submit" id="go" class="primary">Kab niklein?</button>
-    <datalist id="cities">
-      <option>Delhi</option><option>Lucknow</option><option>Kanpur</option><option>Agra</option><option>Jaipur</option>
-      <option>Chandigarh</option><option>Amritsar</option><option>Ludhiana</option><option>Jalandhar</option><option>Ambala</option>
-      <option>Patna</option><option>Varanasi</option><option>Prayagraj</option><option>Gorakhpur</option><option>Bareilly</option>
-      <option>Meerut</option><option>Dehradun</option><option>Gwalior</option><option>Hisar</option><option>Guwahati</option>
-      <option>Muzaffarpur</option><option>Gaya</option><option>Aligarh</option><option>Moradabad</option><option>Jhansi</option>
-    </datalist>
   </form>
   <div class="try" id="try-own">Want your own route? <a href="#" id="try-link">Plan any trip: From → To</a></div>
 
@@ -190,13 +200,17 @@ async function load() {
   $("go").disabled = true;
   try {
     const url = live
-      ? `${API}/api/plan?from=${encodeURIComponent($("from").value)}&to=${encodeURIComponent($("to").value)}`
+      ? `${API}/api/plan?from=${encodeURIComponent(placeQuery($("from")))}&to=${encodeURIComponent(placeQuery($("to")))}`
       : `${API}/api/replay?direction=${state.direction}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     state.data = await res.json();
     if (!state.data.options.length) throw new Error("No departure fits inside the forecast window for this route.");
-    if (live) history.replaceState(null, "", `?mode=live&from=${encodeURIComponent($("from").value)}&to=${encodeURIComponent($("to").value)}`);
+    if (live) {
+      // Never put someone's GPS position in the address bar (it gets shared with the link).
+      const gps = $("from").dataset.ll || $("to").dataset.ll;
+      history.replaceState(null, "", gps ? "?mode=live" : `?mode=live&from=${encodeURIComponent($("from").value)}&to=${encodeURIComponent($("to").value)}`);
+    }
     const opts = state.data.options;
     const fiveAm = opts.findIndex(o => hhmm(o.depart) === "05:00");
     state.sel = state.mode === "replay" && fiveAm >= 0 ? fiveAm : 0;
@@ -335,7 +349,76 @@ $("m-replay").onclick = () => { state.mode = "replay"; setPressed("m-replay", "m
 $("m-live").onclick = () => { state.mode = "live"; setPressed("m-replay", "m-live", false); load(); };
 $("try-link").onclick = e => { e.preventDefault(); $("m-live").click(); $("from").focus(); };
 $("plan-form").onsubmit = e => { e.preventDefault(); load(); };
-$("swap").onclick = () => { const f = $("from").value; $("from").value = $("to").value; $("to").value = f; };
+$("swap").onclick = () => {
+  const [f, t] = [$("from"), $("to")];
+  [f.value, t.value] = [t.value, f.value];
+  const [fl, tl] = [f.dataset.ll, t.dataset.ll];
+  delete f.dataset.ll; delete t.dataset.ll;
+  if (tl) f.dataset.ll = tl;
+  if (fl) t.dataset.ll = fl;
+};
+
+// ---- exact places: GPS and type-ahead (Amazon Location Suggest) ----
+const near = { ll: null };
+const placeQuery = el => el.dataset.ll || el.value;
+
+$("locate").onclick = () => {
+  const btn = $("locate");
+  if (!navigator.geolocation) { $("status").hidden = false; $("status").textContent = "This browser can't share your location. Type your starting point instead."; return; }
+  btn.disabled = true; btn.textContent = "📍 Locating…";
+  navigator.geolocation.getCurrentPosition(pos => {
+    const ll = `${pos.coords.latitude.toFixed(4)},${pos.coords.longitude.toFixed(4)}`;
+    near.ll = ll;
+    $("from").value = "📍 My current location";
+    $("from").dataset.ll = ll;
+    btn.disabled = false; btn.textContent = "📍 My location";
+  }, err => {
+    btn.disabled = false; btn.textContent = "📍 My location";
+    $("status").hidden = false;
+    $("status").textContent = err.code === 1
+      ? "Location permission was blocked. Allow it in your browser, or type your starting point."
+      : "Couldn't get your location. Type your starting point instead.";
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+};
+
+function attachSuggest(input) {
+  const list = document.createElement("ul");
+  list.className = "sugg"; list.hidden = true; list.setAttribute("role", "listbox");
+  input.parentElement.appendChild(list);
+  let timer, seq = 0;
+  const pick = r => { input.value = r.label; delete input.dataset.ll; list.hidden = true; };
+  input.addEventListener("input", () => {
+    delete input.dataset.ll;
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 3) { list.hidden = true; return; }
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      try {
+        const res = await fetch(`${API}/api/suggest?q=${encodeURIComponent(q)}${near.ll ? `&near=${near.ll}` : ""}`);
+        const data = await res.json();
+        if (mine !== seq) return;
+        list.innerHTML = "";
+        (data.results || []).forEach(r => {
+          const li = document.createElement("li");
+          li.tabIndex = 0; li.setAttribute("role", "option");
+          const b = document.createElement("b"); b.textContent = r.title;
+          const s = document.createElement("span"); s.textContent = r.label;
+          li.append(b, s);
+          li.onmousedown = e => { e.preventDefault(); pick(r); };
+          li.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); pick(r); } };
+          list.appendChild(li);
+        });
+        list.hidden = !list.children.length;
+      } catch { list.hidden = true; }
+    }, 250);
+  });
+  input.addEventListener("keydown", e => { if (e.key === "ArrowDown" && !list.hidden) { e.preventDefault(); list.firstChild.focus(); } if (e.key === "Escape") list.hidden = true; });
+  input.addEventListener("focus", () => { if (input.dataset.ll) input.select(); });
+  document.addEventListener("click", e => { if (!input.parentElement.contains(e.target)) list.hidden = true; });
+}
+attachSuggest($("from"));
+attachSuggest($("to"));
 $("d-fwd").onclick = () => { state.direction = "forward"; setPressed("d-fwd", "d-rev", true); load(); };
 $("d-rev").onclick = () => { state.direction = "reverse"; setPressed("d-fwd", "d-rev", false); load(); };
 $("slider").oninput = e => { state.sel = +e.target.value; render(); };

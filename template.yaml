@@ -56,9 +56,12 @@ Resources:
         - S3CrudPolicy: { BucketName: !Ref ForecastBucket }
         - Statement:
             - Effect: Allow
-              Action: [geo-places:Geocode, geo-places:ReverseGeocode, geo-routes:CalculateRoutes]
+              Action: [geo-places:Geocode, geo-places:ReverseGeocode, geo-places:Suggest, geo-routes:CalculateRoutes]
               Resource: "*"
       Events:
+        Suggest:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /api/suggest, Method: GET }
         Plan:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Path: /api/plan, Method: GET }

@@ -142,11 +142,18 @@ def build_route(origin_text, destination_text):
 
 
 def plan(origin_text, destination_text):
-    origin_text, destination_text = origin_text.strip()[:80], destination_text.strip()[:80]
+    from . import routing
+
+    origin_text, destination_text = origin_text.strip()[:160], destination_text.strip()[:160]
     if not origin_text or not destination_text:
         raise ValueError("Enter both a starting point and a destination.")
     key = hashlib.sha1(f"{origin_text.lower()}|{destination_text.lower()}".encode()).hexdigest()[:16]
-    corridor = _cached(f"routes/{key}.json", lambda: build_route(origin_text, destination_text), 86400)
+    uses_gps = bool(routing.parse_point(origin_text) or routing.parse_point(destination_text))
+    if uses_gps:
+        # Privacy: a route built from someone's GPS position is never written to S3.
+        corridor = build_route(origin_text, destination_text)
+    else:
+        corridor = _cached(f"routes/{key}.json", lambda: build_route(origin_text, destination_text), 86400)
     now = now_ist()
     grid = _cached(f"weather/{key}/{now.strftime('%Y-%m-%dT%H')}.json",
                    lambda: model.build_grid(corridor, weather.forecast(corridor, days=3)), 1800)
@@ -206,6 +213,14 @@ def api_handler(event, context):
             return _response(200, replay(direction), max_age=3600)
         if route == "GET /api/plan":
             return _response(200, plan(params.get("from", ""), params.get("to", "")), max_age=600)
+        if route == "GET /api/suggest":
+            from . import routing
+
+            text = params.get("q", "").strip()[:80]
+            if len(text) < 3:
+                return _response(200, {"results": []}, max_age=0)
+            near = routing.parse_point(params.get("near", "")) if params.get("near") else None
+            return _response(200, {"results": routing.suggest(text, near)}, max_age=3600)
     except ValueError as error:  # includes PlaceNotFound: a problem with what the user typed
         return _response(400, {"error": str(error)}, max_age=0)
     except Exception:  # noqa: BLE001

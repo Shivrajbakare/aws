@@ -1,5 +1,6 @@
 """Amazon Location Service: find places, calculate the road route, name the towns along it."""
 import concurrent.futures
+import re
 
 _clients = {}
 
@@ -16,7 +17,43 @@ class PlaceNotFound(ValueError):
     pass
 
 
+POINT = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
+INDIA_CENTRE = [78.9, 23.5]
+
+
+def parse_point(text):
+    """'28.6139,77.2090' (lat,lon from the phone's GPS) -> (lat, lon), or None if it isn't a point."""
+    match = POINT.match(text or "")
+    if not match:
+        return None
+    lat, lon = float(match.group(1)), float(match.group(2))
+    if not (6 <= lat <= 37.5 and 68 <= lon <= 98):
+        raise PlaceNotFound("That location is outside India.")
+    return lat, lon
+
+
+def suggest(text, near=None):
+    """Type-ahead: exact addresses, landmarks and towns, biased towards the user if we know where they are."""
+    response = _client("geo-places").suggest(
+        QueryText=text, MaxResults=5, Language="en",
+        BiasPosition=[near[1], near[0]] if near else INDIA_CENTRE,
+        Filter={"IncludeCountries": ["IND"]},
+    )
+    results = []
+    for item in response.get("ResultItems", []):
+        place = item.get("Place") or {}
+        label = (place.get("Address") or {}).get("Label") or item.get("Title")
+        if label:
+            results.append({"title": item.get("Title", label), "label": label})
+    return results
+
+
 def geocode(text):
+    point = parse_point(text)
+    if point:
+        lat, lon = point
+        name = _place_name(point, any_type=True) or "Your location"
+        return {"name": _tidy(name), "label": "Your location", "lat": lat, "lon": lon}
     response = _client("geo-places").geocode(
         QueryText=text, Filter={"IncludeCountries": ["IND"]}, MaxResults=1, Language="en"
     )
@@ -47,12 +84,12 @@ def route(origin, destination):
     return coords, summary.get("Distance", 0) / 1000, summary.get("Duration", 0) / 3600
 
 
-def _place_name(lat_lon):
+def _place_name(lat_lon, any_type=False):
     lat, lon = lat_lon
     try:
+        kwargs = {} if any_type else {"Filter": {"IncludePlaceTypes": ["Locality"]}}
         response = _client("geo-places").reverse_geocode(
-            QueryPosition=[lon, lat], MaxResults=1, Language="en",
-            Filter={"IncludePlaceTypes": ["Locality"]},
+            QueryPosition=[lon, lat], MaxResults=1, Language="en", **kwargs
         )
         items = response.get("ResultItems", [])
         if not items:
