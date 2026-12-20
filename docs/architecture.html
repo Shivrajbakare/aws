@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kab Niklein architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,650&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: light; }
+  html, body { margin: 0; height: 100%; background: #f5f2ec; }
+  body { display: grid; place-items: center; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+  svg { width: min(100vw, calc(100vh * 16 / 9)); height: auto; display: block; }
+  .t { font-family: "Fraunces", Georgia, serif; font-weight: 650; fill: #1f1c17; }
+  .h { font-weight: 600; fill: #1f1c17; font-size: 21px; }
+  .s { fill: #61594d; font-size: 15.5px; }
+  .k { fill: #61594d; font-size: 14px; font-weight: 600; letter-spacing: .08em; }
+  .box { fill: #fffdf9; stroke: #d8cfc0; stroke-width: 1.5; }
+  .ext { fill: #f5f2ec; stroke: #a99f91; stroke-width: 1.5; stroke-dasharray: 6 5; }
+  .ar { stroke: #1f1c17; stroke-width: 2.2; fill: none; marker-end: url(#a); }
+  .ard { stroke: #61594d; stroke-width: 2; fill: none; stroke-dasharray: 7 6; marker-end: url(#ad); }
+  .lbl { fill: #61594d; font-size: 13.5px; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1600 900" role="img" aria-label="Kab Niklein architecture on AWS">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1f1c17"/></marker>
+    <marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#61594d"/></marker>
+  </defs>
+
+  <!-- title -->
+  <rect x="60" y="44" width="118" height="40" rx="5" fill="#0d5c3d" stroke="#fff" stroke-width="2.5"/>
+  <text x="119" y="71" text-anchor="middle" fill="#fff" font-size="19" font-weight="600">कब निकलें?</text>
+  <text class="t" x="196" y="76" font-size="38">Kab Niklein? on AWS</text>
+  <text class="s" x="62" y="114" font-size="18">Any trip in India → 25 km stretches → fog risk for every stretch and every hour → the best time to leave</text>
+
+  <!-- request path label -->
+  <text class="k" x="62" y="176">WHEN YOU PLAN A TRIP</text>
+
+  <!-- user -->
+  <rect class="box" x="60" y="300" width="220" height="130" rx="12"/>
+  <rect x="60" y="300" width="8" height="130" rx="4" fill="#1f1c17"/>
+  <text class="h" x="86" y="340">You</text>
+  <text class="s" x="86" y="366">phone or browser</text>
+  <text class="s" x="86" y="390">From / To or GPS</text>
+  <text class="s" x="86" y="414">▶ Hindi · Share</text>
+
+  <!-- API Gateway -->
+  <rect class="box" x="350" y="300" width="240" height="130" rx="12"/>
+  <rect x="350" y="300" width="8" height="130" rx="4" fill="#E7157B"/>
+  <text class="h" x="376" y="340" style="font-size:19px">Amazon API Gateway</text>
+  <text class="s" x="376" y="366">HTTP API</text>
+  <text class="s" x="376" y="390">serves the page + API</text>
+  <text class="s" x="376" y="414">rate limits per route</text>
+
+  <!-- Lambda advisor -->
+  <rect class="box" x="660" y="270" width="320" height="190" rx="12"/>
+  <rect x="660" y="270" width="8" height="190" rx="4" fill="#ED7100"/>
+  <text class="h" x="686" y="310">AWS Lambda · advisor</text>
+  <text class="s" x="686" y="338">cuts the route into 25 km stretches</text>
+  <text class="s" x="686" y="362">scores fog per stretch, per hour</text>
+  <text class="s" x="686" y="386">drives your trip for every departure</text>
+  <text class="s" x="686" y="410">fog-break planner</text>
+  <text class="s" x="686" y="434">Python 3.12 · arm64</text>
+
+  <!-- Amazon Location -->
+  <rect class="box" x="1060" y="150" width="320" height="170" rx="12"/>
+  <rect x="1060" y="150" width="8" height="170" rx="4" fill="#01A88D"/>
+  <text class="h" x="1086" y="190">Amazon Location Service</text>
+  <text class="s" x="1086" y="218">Suggest · address type-ahead</text>
+  <text class="s" x="1086" y="242">Geocode · ReverseGeocode</text>
+  <text class="s" x="1086" y="266">Routes · the real road route</text>
+  <text class="s" x="1086" y="290">SearchNearby · dhabas, petrol pumps</text>
+
+  <!-- Polly -->
+  <rect class="box" x="1060" y="345" width="320" height="90" rx="12"/>
+  <rect x="1060" y="345" width="8" height="90" rx="4" fill="#01A88D"/>
+  <text class="h" x="1086" y="384">Amazon Polly</text>
+  <text class="s" x="1086" y="410">advice read aloud in Hindi (Kajal)</text>
+
+  <!-- S3 -->
+  <rect class="box" x="1060" y="460" width="320" height="110" rx="12"/>
+  <rect x="1060" y="460" width="8" height="110" rx="4" fill="#7AA116"/>
+  <text class="h" x="1086" y="499">Amazon S3</text>
+  <text class="s" x="1086" y="525">route + forecast cache</text>
+  <text class="s" x="1086" y="549">forecast history · accuracy archive</text>
+
+  <!-- external: Open-Meteo -->
+  <rect class="ext" x="1420" y="150" width="150" height="110" rx="12"/>
+  <text class="h" x="1438" y="190" font-size="18">Open-Meteo</text>
+  <text class="s" x="1438" y="214" font-size="14">hourly weather</text>
+  <text class="s" x="1438" y="236" font-size="14">forecast</text>
+
+  <!-- request arrows -->
+  <path class="ar" d="M280 365 H346"/>
+  <path class="ar" d="M590 365 H656"/>
+  <path class="ar" d="M980 320 C1015 320 1020 235 1056 235"/>
+  <path class="ar" d="M980 380 C1020 380 1020 390 1056 390"/>
+  <path class="ar" d="M980 430 C1020 430 1020 515 1056 515"/>
+  <path class="ard" d="M820 270 V128 H1495 V146"/>
+  <text class="lbl" x="840" y="121">weather for every stretch</text>
+
+  <!-- background jobs -->
+  <line x1="60" y1="612" x2="1540" y2="612" stroke="#d8cfc0" stroke-width="1.5"/>
+  <text class="k" x="62" y="652">EVERY HOUR, IN THE BACKGROUND</text>
+
+  <rect class="box" x="350" y="690" width="240" height="120" rx="12"/>
+  <rect x="350" y="690" width="8" height="120" rx="4" fill="#E7157B"/>
+  <text class="h" x="376" y="730" style="font-size:18px">EventBridge Scheduler</text>
+  <text class="s" x="376" y="756">rate(1 hour)</text>
+  <text class="s" x="376" y="780">cron(20 * * * ? *)</text>
+
+  <rect class="box" x="660" y="670" width="320" height="76" rx="12"/>
+  <rect x="660" y="670" width="8" height="76" rx="4" fill="#ED7100"/>
+  <text class="h" x="686" y="704">Lambda · ingest</text>
+  <text class="s" x="686" y="729">scores the featured corridor</text>
+
+  <rect class="box" x="660" y="764" width="320" height="76" rx="12"/>
+  <rect x="660" y="764" width="8" height="76" rx="4" fill="#ED7100"/>
+  <text class="h" x="686" y="798">Lambda · validation</text>
+  <text class="s" x="686" y="823">pairs forecasts with airport reports</text>
+
+  <rect class="ext" x="1060" y="764" width="320" height="76" rx="12"/>
+  <text class="h" x="1086" y="798" font-size="18">Airport METAR reports</text>
+  <text class="s" x="1086" y="823" font-size="14">measured visibility, Delhi + Lucknow</text>
+
+  <path class="ar" d="M590 735 C625 735 625 708 656 708"/>
+  <path class="ar" d="M590 765 C625 765 625 802 656 802"/>
+  <path class="ar" d="M980 700 C1200 700 1270 650 1270 574"/>
+  <path class="ard" d="M980 802 H1056"/>
+  <path class="ar" d="M980 772 C1030 772 1060 610 1120 574"/>
+
+  <!-- footer -->
+  <text class="s" x="62" y="870" font-size="16">Whole stack as code with AWS SAM (CloudFormation) · region ap-south-1, Mumbai · IAM role per function · CloudWatch Logs</text>
+</svg>
+</body>
+</html>
