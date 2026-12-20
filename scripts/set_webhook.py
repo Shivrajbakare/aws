@@ -5,6 +5,7 @@ Usage:
 """
 import argparse
 import json
+import urllib.error
 import urllib.request
 
 
@@ -14,6 +15,12 @@ def main():
     parser.add_argument("--url", required=True)
     parser.add_argument("--secret", required=True)
     args = parser.parse_args()
+    args.token, args.url, args.secret = args.token.strip(), args.url.strip(), args.secret.strip()
+
+    if "<" in args.token or "<" in args.url or "<" in args.secret:
+        raise SystemExit("Replace <BOT_TOKEN>, <WebhookUrl> and <WebhookSecret> with your real values.")
+    if ":" not in args.token:
+        raise SystemExit("That doesn't look like a bot token. It should look like 1234567890:AAH...")
 
     payload = {
         "url": args.url,
@@ -26,8 +33,12 @@ def main():
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=15) as response:
-        print(json.loads(response.read()))
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            print(json.loads(response.read()))
+    except urllib.error.HTTPError as error:
+        hint = " (wrong bot token?)" if error.code in (401, 404) else ""
+        raise SystemExit(f"Telegram said {error.code}{hint}: {error.read().decode()}")
 
 
 if __name__ == "__main__":

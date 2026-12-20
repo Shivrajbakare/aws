@@ -1,5 +1,5 @@
 .aws-sam/
-samconfig.toml
+samconfig*.toml
 __pycache__/
 *.pyc
 .env

@@ -1,0 +1,111 @@
+import datetime as dt
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from kabniklein import app, model  # noqa: E402
+
+
+def hourly(hours, vis, temp=10.0, dew=10.0, wind=3.0):
+    n = len(hours)
+    as_list = lambda v: v if isinstance(v, list) else [v] * n  # noqa: E731
+    return {"time": hours, "visibility": as_list(vis), "temperature_2m": as_list(temp),
+            "dew_point_2m": as_list(dew), "wind_speed_10m": as_list(wind)}
+
+
+def hours_from(start, n):
+    return [(start + dt.timedelta(hours=i)).strftime("%Y-%m-%dT%H:00") for i in range(n)]
+
+
+def tiny_corridor(n=4):
+    return {"base_speed_kmh": 80, "total_km": 25 * n,
+            "segments": [{"id": i, "km_start": 25 * i, "km_end": 25 * (i + 1), "name": f"S{i}"} for i in range(n)]}
+
+
+class RiskTest(unittest.TestCase):
+    def test_visibility_drives_risk(self):
+        self.assertEqual(model.visibility_risk(100), 100)
+        self.assertEqual(model.visibility_risk(500), 75)
+        self.assertEqual(model.visibility_risk(10000), 0)
+        self.assertIsNone(model.visibility_risk(None))
+
+    def test_physics_needs_saturation_and_calm(self):
+        self.assertGreater(model.physics_risk(8, 7.8, 3, 5), 90)
+        self.assertLess(model.physics_risk(15, 8, 3, 5), 5)       # dry air
+        self.assertLess(model.physics_risk(8, 7.8, 25, 5), 15)    # windy
+        self.assertLess(model.physics_risk(8, 7.8, 3, 13), 35)    # afternoon
+
+    def test_bands(self):
+        self.assertEqual([model.band(r) for r in (90, 50, 30, 5, None)], ["dense", "fog", "patchy", "lower", "unknown"])
+
+    def test_fog_lingers_after_forecast_clears(self):
+        hours = hours_from(dt.datetime(2025, 12, 23, 6), 4)
+        # forecast: dense fog at 06-07, then suddenly 10 km and dry at 08-09
+        grid = model.build_grid(tiny_corridor(1), [hourly(hours, [100, 100, 10000, 10000], temp=[8, 8, 15, 16], dew=[8, 8, 8, 8])])
+        self.assertEqual(grid["risk"][0][:2], [100, 100])
+        self.assertEqual(grid["risk"][0][2], 80)   # not 0: persistence buffer
+        self.assertEqual(grid["risk"][0][3], 64)
+
+    def test_disagreement_is_flagged(self):
+        hours = hours_from(dt.datetime(2025, 12, 23, 2), 1)
+        grid = model.build_grid(tiny_corridor(1), [hourly(hours, 10000, temp=8, dew=8, wind=2)])
+        self.assertTrue(grid["uncertain"][0][0])
+        self.assertGreaterEqual(grid["risk"][0][0], 70)  # treated as risky, never as clear
+
+
+class AdvisorTest(unittest.TestCase):
+    def setUp(self):
+        start = dt.datetime(2025, 12, 23, 0)
+        hours = hours_from(start, 30)
+        # dense fog everywhere until 09:00, clear afterwards (dry, breezy)
+        vis = [100 if i < 9 else 15000 for i in range(30)]
+        temp = [8 if i < 9 else 18 for i in range(30)]
+        self.corridor = tiny_corridor(4)
+        self.grid = model.build_grid(self.corridor, [hourly(hours, vis, temp=temp, dew=6, wind=12) for _ in range(4)])
+        self.start = start
+
+    def test_fog_slows_the_car(self):
+        foggy = model.simulate_trip(self.corridor, self.grid, self.start.replace(hour=2))
+        self.assertGreater(foggy["duration_h"], 100 / 80)
+        self.assertEqual(foggy["km_by_band"]["dense"], 100)
+
+    def test_recommends_waiting_for_fog_to_lift(self):
+        options = model.departure_options(self.corridor, self.grid, self.start.replace(hour=4), self.start.replace(hour=16))
+        best = model.recommend(options)
+        self.assertEqual(best["km_by_band"]["dense"], 0)
+        # fog lingers (persistence buffer) until 14:00, then it is dry: pick the first fully clear slot,
+        # not the last option in the window
+        self.assertEqual(best["depart"], "2025-12-23T15:00")
+        self.assertNotEqual(best["depart"], options[-1]["depart"])
+
+    def test_reverse_direction_visits_segments_backwards(self):
+        trip = model.simulate_trip(self.corridor, self.grid, self.start.replace(hour=12), "reverse")
+        self.assertEqual([leg["segment"] for leg in trip["legs"]], [3, 2, 1, 0])
+
+    def test_skips_trips_beyond_forecast(self):
+        options = model.departure_options(self.corridor, self.grid, self.start.replace(hour=20),
+                                          self.start + dt.timedelta(hours=29))
+        self.assertTrue(all(o["km_by_band"]["unknown"] == 0 for o in options))
+
+
+class ReplayApiTest(unittest.TestCase):
+    def test_replay_endpoint_recommends_later_departure(self):
+        response = app.api_handler({"routeKey": "GET /api/replay", "queryStringParameters": {}}, None)
+        self.assertEqual(response["statusCode"], 200)
+        body = json.loads(response["body"])
+        five = next(o for o in body["options"] if o["depart"].endswith("05:00"))
+        best = next(o for o in body["options"] if o["depart"] == body["recommended"])
+        self.assertGreater(five["km_by_band"]["dense"], 100)
+        self.assertLess(best["km_by_band"]["dense"], five["km_by_band"]["dense"])
+        self.assertEqual(len(body["observations"]), 2)
+
+    def test_page_is_served(self):
+        response = app.api_handler({"routeKey": "GET /"}, None)
+        self.assertIn("Kab Niklein", response["body"])
+
+
+if __name__ == "__main__":
+    unittest.main()
