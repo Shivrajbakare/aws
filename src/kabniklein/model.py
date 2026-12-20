@@ -6,16 +6,30 @@ The output is a VISIBILITY RISK INDEX (0-100) per road segment per hour. It is n
 probability: India does not publish geolocated crash records to validate one against.
 """
 import datetime as dt
+import functools
 import json
 import os
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 
+# Stored with every archived forecast, so accuracy is never pooled across model changes without
+# saying so. Bump it whenever a constant or formula below changes what risk a forecast gets.
+# v1 was the original hackathon model (the 23 Dec 2025 replay file was scored with it).
+MODEL_VERSION = "risk-v2-2026-12"
+
 # After the forecast says fog has burned off, real fog often lingers. On 23 Dec 2025 the
-# forecast showed Delhi at 10 km visibility at 10:00 while the airport measured 353 m.
+# forecast showed Delhi at 13 km visibility at 10:00 while the airport measured 354 m.
 # So during the morning burn-off window, risk can only fall by this factor per hour.
 PERSISTENCE = 0.8
 BURN_OFF_HOURS = range(6, 15)
+
+# Physics alone is a weaker signal than a visibility forecast, so it counts at 85%.
+PHYSICS_WEIGHT = 0.85
+# Signals this far apart (0-100 scale) are flagged as a disagreement.
+DISAGREEMENT = 45
+# A cell missing one of the two signals is never shown below "patchy": we lack the
+# evidence to call it clear. (Disagreeing cells already land at 38 or above.)
+UNCERTAIN_FLOOR = 25
 
 BANDS = [  # (minimum risk, key, label)
     (70, "dense", "Dense fog likely (under ~200 m)"),
@@ -67,6 +81,8 @@ def band(risk):
 
 def build_grid(corridor, hourly_by_segment):
     """hourly_by_segment: one Open-Meteo `hourly` dict per corridor segment, same order."""
+    if not hourly_by_segment or len(hourly_by_segment) != len(corridor["segments"]):
+        raise ValueError("Need exactly one hourly forecast per road segment.")
     hours = hourly_by_segment[0]["time"]
     risk, vis, uncertain = [], [], []
     for hourly in hourly_by_segment:
@@ -77,12 +93,15 @@ def build_grid(corridor, hourly_by_segment):
             v = hourly["visibility"][i]
             vr = visibility_risk(v)
             pr = physics_risk(hourly["temperature_2m"][i], hourly["dew_point_2m"][i], hourly["wind_speed_10m"][i], hour)
-            parts = [x for x in (vr, None if pr is None else 0.85 * pr) if x is not None]
+            parts = [x for x in (vr, None if pr is None else PHYSICS_WEIGHT * pr) if x is not None]
             raw = max(parts) if parts else None
             if raw is not None and previous is not None and hour in BURN_OFF_HOURS:
                 raw = max(raw, previous * PERSISTENCE)
-            # Flag hours where the two signals disagree: never present those as clear.
-            row_unc.append(vr is None or pr is None or abs(vr - pr) >= 45)
+            # Flag hours where the two signals disagree or one is missing: never present those as clear.
+            unsure = vr is None or pr is None or abs(vr - pr) >= DISAGREEMENT
+            if unsure and raw is not None:
+                raw = max(raw, UNCERTAIN_FLOOR)
+            row_unc.append(unsure)
             row_risk.append(None if raw is None else round(raw))
             row_vis.append(None if v is None else round(v))
             previous = raw
@@ -92,59 +111,120 @@ def build_grid(corridor, hourly_by_segment):
     return {"hours": hours, "risk": risk, "visibility_m": vis, "uncertain": uncertain}
 
 
-def _hour_index(grid, when):
-    first = dt.datetime.fromisoformat(grid["hours"][0])
-    index = int((when - first).total_seconds() // 3600)
-    return index if 0 <= index < len(grid["hours"]) else None
+@functools.lru_cache(maxsize=256)
+def _parse_hour(stamp):
+    return dt.datetime.fromisoformat(stamp)
+
+
+def _risk_at(risks, flags, offset, last):
+    """Risk in one grid row `offset` hours after the first forecast hour: (risk, uncertain, index).
+
+    Open-Meteo values are instantaneous at the top of each hour, so we interpolate between
+    the two surrounding hours instead of using the earlier hour for the whole hour. Outside
+    the forecast, or next to a missing value, the risk is unknown (None)."""
+    if offset < 0 or offset > last + 1e-9:
+        return None, False, None
+    i = min(int(offset), last)
+    frac = offset - i
+    if frac < 1e-9 or i == last:
+        r = risks[i]
+        return r, bool(flags[i]) and r is not None, i
+    r0, r1 = risks[i], risks[i + 1]
+    if r0 is None or r1 is None:
+        return None, False, i
+    return r0 + (r1 - r0) * frac, bool(flags[i] or flags[i + 1]), i
+
+
+def sample(grid, row, when):
+    """Risk on one road segment (grid row) at a datetime: (risk or None, uncertain, hour index)."""
+    offset = (when - _parse_hour(grid["hours"][0])).total_seconds() / 3600
+    return _risk_at(grid["risk"][row], grid["uncertain"][row], offset, len(grid["hours"]) - 1)
 
 
 def ordered_segments(corridor, direction):
     return corridor["segments"] if direction == "forward" else corridor["segments"][::-1]
 
 
-def simulate_trip(corridor, grid, depart, direction="forward", stop=None):
+def _speed(base, risk):
+    """Fog slows the car: up to half speed at risk 100."""
+    return base * (1 - 0.5 * (risk or 0) / 100)
+
+
+class _Road:
+    """A corridor in travel order, with each segment's grid row, ready for fast simulation.
+    Times are float hours after the grid's first hour."""
+
+    def __init__(self, corridor, grid, direction):
+        self.segments = ordered_segments(corridor, direction)
+        self.rows = [(grid["risk"][s["id"]], grid["uncertain"][s["id"]], s["km_end"] - s["km_start"])
+                     for s in self.segments]
+        self.base = corridor["base_speed_kmh"]
+        self.t0 = _parse_hour(grid["hours"][0])
+        self.last = len(grid["hours"]) - 1
+
+    def offset(self, when):
+        return (when - self.t0).total_seconds() / 3600
+
+    def stamp(self, offset):
+        return (self.t0 + dt.timedelta(hours=offset)).isoformat(timespec="minutes")
+
+    def leg(self, position, offset):
+        """Drive one segment entered at `offset`: (risk, uncertain, hour index, hours taken).
+        The weather point is the segment's middle, so the risk is read when the car gets
+        there (estimated from the risk at entry)."""
+        risks, flags, km = self.rows[position]
+        entry = _risk_at(risks, flags, offset, self.last)[0]
+        middle = offset + km / 2 / _speed(self.base, entry)
+        value, unsure, index = _risk_at(risks, flags, middle, self.last)
+        risk = None if value is None else round(value)
+        return risk, unsure, index, km / _speed(self.base, risk)
+
+
+def simulate_trip(corridor, grid, depart, direction="forward", stop=None, detail=True, road=None):
     """Drive the corridor from `depart` (naive IST datetime). Fog slows the car, which
     keeps it in fog longer, as in real life. `stop` = (position, wait_minutes): pull over
-    before the segment at that position in travel order and wait."""
-    segments = ordered_segments(corridor, direction)
-    base = corridor["base_speed_kmh"]
-    t = depart
+    before the segment at that position in travel order and wait.
+    detail=False skips the per-segment legs, for fast searches over many trips."""
+    road = road or _Road(corridor, grid, direction)
+    t = road.offset(depart)
     legs = []
     totals = {"dense": 0.0, "fog": 0.0, "patchy": 0.0, "lower": 0.0, "unknown": 0.0}
     exposure = 0.0
+    max_risk = None
     stop_times = None
-    for position, seg in enumerate(segments):
+    for position, seg in enumerate(road.segments):
         if stop and position == stop[0]:
-            arrive = t
-            t += dt.timedelta(minutes=stop[1])
-            stop_times = (arrive, t)
-        km = seg["km_end"] - seg["km_start"]
-        index = _hour_index(grid, t)
-        risk = None if index is None else grid["risk"][seg["id"]][index]
-        speed = base * (1 - 0.5 * (risk or 0) / 100)
-        hours = km / speed
-        legs.append({
-            "segment": seg["id"],
-            "enter": t.isoformat(timespec="minutes"),
-            "hour_index": index,
-            "risk": risk,
-            "band": band(risk),
-            "uncertain": bool(index is not None and grid["uncertain"][seg["id"]][index]),
-        })
-        totals[band(risk)] += km
+            stop_times = (t, t + stop[1] / 60)
+            t = stop_times[1]
+        km = road.rows[position][2]
+        risk, unsure, index, hours = road.leg(position, t)
+        key = band(risk)
+        if detail:
+            legs.append({
+                "segment": seg["id"],
+                "enter": road.stamp(t),
+                "hour_index": index,
+                "risk": risk,
+                "band": key,
+                "uncertain": unsure,
+            })
+        totals[key] += km
         exposure += km * (50 if risk is None else risk) / 100
-        t += dt.timedelta(hours=hours)
+        if risk is not None and (max_risk is None or risk > max_risk):
+            max_risk = risk
+        t += hours
     trip = {
         "depart": depart.isoformat(timespec="minutes"),
-        "arrive": t.isoformat(timespec="minutes"),
-        "duration_h": round((t - depart).total_seconds() / 3600, 2),
+        "arrive": road.stamp(t),
+        "duration_h": round(t - road.offset(depart), 2),
         "km_by_band": {k: round(v) for k, v in totals.items()},
         "exposure": round(exposure, 1),
-        "max_risk": max((leg["risk"] for leg in legs if leg["risk"] is not None), default=None),
-        "legs": legs,
+        "max_risk": max_risk,
     }
+    if detail:
+        trip["legs"] = legs
     if stop_times:
-        trip["stop_times"] = [x.isoformat(timespec="minutes") for x in stop_times]
+        trip["stop_times"] = [road.stamp(x) for x in stop_times]
     return trip
 
 
@@ -153,37 +233,69 @@ BREAK_WAITS = (30, 60, 90, 120, 150, 180)
 # recommendation already covers. A fog break means: drive the clear part, then wait.
 BREAK_MIN_KM = 50
 BREAK_MIN_FRACTION = 0.15
-WAIT_COST_PER_HOUR = 8  # exposure units: one hour parked "costs" about 8 km of solid fog
+# Among breaks that skip the most thick fog, take the shortest wait whose overall fog
+# exposure is within this tolerance of the best (the rule `recommend` uses for departures).
+# Without it the search kept choosing the 3 h maximum to shave off moderate fog.
+BREAK_TOLERANCE = 1.3
+BREAK_MIN_SAVING_KM = 25  # a break must skip at least this much thick fog to be worth suggesting
 
 
 def fog_break(corridor, grid, depart, direction="forward", baseline=None):
     """If you must leave at `depart`, where should you pull over, and for how long, so the fog
-    lifts before you reach the worst stretch? Returns None when a break doesn't help enough."""
-    baseline = baseline or simulate_trip(corridor, grid, depart, direction)
+    lifts before you reach the worst stretch? Returns None when a break doesn't help enough.
+
+    The drive up to a stop is the same whatever the wait, so it is simulated once (prefix
+    sums); only the rest of the trip is re-driven for each stop and wait."""
+    baseline = baseline or simulate_trip(corridor, grid, depart, direction, detail=False)
     if baseline["km_by_band"]["dense"] == 0:
         return None
-    segments = ordered_segments(corridor, direction)
+    road = _Road(corridor, grid, direction)
+    n = len(road.segments)
     min_km = max(BREAK_MIN_KM, BREAK_MIN_FRACTION * corridor["total_km"])
-    best, best_key = None, None
+
+    # prefix[p] = (time, dense km, exposure, unknown km) on arrival at segment p, without stopping
+    prefix = []
+    t, dense, exposure, unknown = road.offset(depart), 0.0, 0.0, 0.0
+    for position in range(n):
+        prefix.append((t, dense, exposure, unknown))
+        risk, _, _, hours = road.leg(position, t)
+        km = road.rows[position][2]
+        dense += km if band(risk) == "dense" else 0.0
+        unknown += km if risk is None else 0.0
+        exposure += km * (50 if risk is None else risk) / 100
+        t += hours
+
+    candidates = []  # (dense km, exposure, position, wait)
     km_done = 0.0
-    for position in range(1, len(segments)):
-        km_done += segments[position - 1]["km_end"] - segments[position - 1]["km_start"]
+    for position in range(1, n):
+        km_done += road.rows[position - 1][2]
         if km_done < min_km:
             continue
+        t_stop, dense0, exposure0, unknown0 = prefix[position]
         for wait in BREAK_WAITS:
-            trip = simulate_trip(corridor, grid, depart, direction, stop=(position, wait))
-            if trip["km_by_band"]["unknown"]:
+            t, dense, exposure, unknown = t_stop + wait / 60, dense0, exposure0, unknown0
+            for later in range(position, n):
+                risk, _, _, hours = road.leg(later, t)
+                km = road.rows[later][2]
+                if risk is None:
+                    unknown += km
+                    exposure += km * 0.5
+                else:
+                    dense += km if risk >= 70 else 0.0
+                    exposure += km * risk / 100
+                t += hours
+            if round(unknown):
                 continue
-            # ties go to the stop further along: same fog, more of the journey done
-            key = (trip["km_by_band"]["dense"], trip["exposure"] + WAIT_COST_PER_HOUR * wait / 60, -position)
-            if best_key is None or key < best_key:
-                best, best_key = (position, wait, trip), key
+            candidates.append((round(dense), round(exposure, 1), position, wait))
+    best = choose_break(candidates)
     if not best:
         return None
-    position, wait, trip = best
+    position, wait = best
+    trip = simulate_trip(corridor, grid, depart, direction, stop=(position, wait), road=road)
     saved = baseline["km_by_band"]["dense"] - trip["km_by_band"]["dense"]
-    if saved < 25:
+    if saved < BREAK_MIN_SAVING_KM:
         return None
+    segments = road.segments
     before = segments[position - 1]
     lat, lon = before["path"][-1] if direction == "forward" else before["path"][0]
     km_from_start = sum(s["km_end"] - s["km_start"] for s in segments[:position])
@@ -201,11 +313,26 @@ def fog_break(corridor, grid, depart, direction="forward", baseline=None):
     return trip
 
 
+def choose_break(candidates, tolerance=BREAK_TOLERANCE):
+    """candidates: (dense km, exposure, position, wait). Least thick fog first; then the
+    shortest wait with exposure close to the best; ties go to the stop further along
+    (same fog, more of the journey done). Returns (position, wait) or None."""
+    if not candidates:
+        return None
+    least_dense = min(c[0] for c in candidates)
+    pool = [c for c in candidates if c[0] == least_dense]
+    least_exposure = min(c[1] for c in pool)
+    good = [c for c in pool if c[1] <= least_exposure * tolerance + 10]
+    dense, exposure, position, wait = min(good, key=lambda c: (c[3], c[1], -c[2]))
+    return position, wait
+
+
 def departure_options(corridor, grid, earliest, latest, step_minutes=30, direction="forward"):
     options = []
+    road = _Road(corridor, grid, direction)
     t = earliest
     while t <= latest:
-        trip = simulate_trip(corridor, grid, t, direction)
+        trip = simulate_trip(corridor, grid, t, direction, road=road)
         if trip["km_by_band"]["unknown"] == 0:  # skip trips that run past the forecast
             options.append(trip)
         t += dt.timedelta(minutes=step_minutes)
@@ -223,3 +350,49 @@ def recommend(options, tolerance=1.3):
     least_exposure = min(o["exposure"] for o in candidates)
     good_enough = [o for o in candidates if o["exposure"] <= least_exposure * tolerance + 10]
     return min(good_enough, key=lambda o: o["depart"])
+
+
+# IMD calls fog "dense" under 200 m; WMO calls it fog under 1 km.
+VERIFY_EVENTS = (("dense", 200, 70), ("fog", 1000, 45))
+
+
+def _scores(hits, misses, false_alarms, correct_negatives):
+    events, warned = hits + misses, hits + false_alarms
+    return {
+        "hits": hits, "misses": misses, "false_alarms": false_alarms, "correct_negatives": correct_negatives,
+        "n": hits + misses + false_alarms + correct_negatives,
+        # probability of detection: of the hours the sensor saw the event, how many did we flag?
+        "pod": round(hits / events, 2) if events else None,
+        # false alarm ratio: of the hours we flagged, how many did the sensor not confirm?
+        "far": round(false_alarms / warned, 2) if warned else None,
+        # critical success index: hits / (hits + misses + false alarms)
+        "csi": round(hits / (events + false_alarms), 2) if events + false_alarms else None,
+    }
+
+
+def verify(grid, observations):
+    """Score the risk index against what airport sensors measured, hour by hour.
+
+    For each event ("dense": observed < 200 m vs risk >= 70; "fog": observed < 1 km vs
+    risk >= 45) count hits, misses, false alarms and correct negatives, per station and
+    pooled. This is a small sample (a few stations, one or two days): it shows how the
+    index behaved, it does not prove skill."""
+    result = {"events": {key: {"observed_below_m": m, "risk_at_least": r} for key, m, r in VERIFY_EVENTS},
+              "stations": [], "pooled": {}}
+    pooled = {key: [0, 0, 0, 0] for key, _, _ in VERIFY_EVENTS}
+    for obs in observations:
+        row = obs["segment"]
+        station = {"station": obs["station"], "name": obs["name"]}
+        for key, metres, threshold in VERIFY_EVENTS:
+            counts = [0, 0, 0, 0]  # hits, misses, false alarms, correct negatives
+            for i, seen in enumerate(obs["visibility_m"]):
+                risk = grid["risk"][row][i] if i < len(grid["risk"][row]) else None
+                if seen is None or risk is None:
+                    continue
+                observed, flagged = seen < metres, risk >= threshold
+                counts[0 if observed and flagged else 1 if observed else 2 if flagged else 3] += 1
+            station[key] = _scores(*counts)
+            pooled[key] = [a + b for a, b in zip(pooled[key], counts)]
+        result["stations"].append(station)
+    result["pooled"] = {key: _scores(*counts) for key, counts in pooled.items()}
+    return result
