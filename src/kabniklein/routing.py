@@ -100,6 +100,28 @@ def _place_name(lat_lon, any_type=False):
         return None
 
 
+STOP_CATEGORIES = {"restaurant": "Dhaba / food", "petrol-gasoline_station": "Petrol pump"}
+
+
+def nearby_stops(lat, lon):
+    """Places to wait out the fog: dhabas and petrol pumps near the suggested break."""
+    response = _client("geo-places").search_nearby(
+        QueryPosition=[lon, lat], QueryRadius=8000, MaxResults=8, Language="en",
+        Filter={"IncludeCategories": list(STOP_CATEGORIES)},
+    )
+    results = []
+    for item in response.get("ResultItems", []):
+        category = next((c["Id"] for c in item.get("Categories", []) if c["Id"] in STOP_CATEGORIES), None)
+        results.append({
+            "name": item["Title"],
+            "kind": STOP_CATEGORIES.get(category, "Stop"),
+            "distance_m": item.get("Distance"),
+            "lat": item["Position"][1],
+            "lon": item["Position"][0],
+        })
+    return results
+
+
 def _tidy(name):
     for suffix in (" Sub-District", " Sub-district", " Tehsil", " District"):
         if name and name.endswith(suffix):

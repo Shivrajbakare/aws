@@ -56,9 +56,16 @@ Resources:
         - S3CrudPolicy: { BucketName: !Ref ForecastBucket }
         - Statement:
             - Effect: Allow
-              Action: [geo-places:Geocode, geo-places:ReverseGeocode, geo-places:Suggest, geo-routes:CalculateRoutes]
+              Action: [geo-places:Geocode, geo-places:ReverseGeocode, geo-places:Suggest,
+                       geo-places:SearchNearby, geo-routes:CalculateRoutes, polly:SynthesizeSpeech]
               Resource: "*"
       Events:
+        Stops:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /api/stops, Method: GET }
+        Speak:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /api/speak, Method: GET }
         Suggest:
           Type: HttpApi
           Properties: { ApiId: !Ref Api, Path: /api/suggest, Method: GET }

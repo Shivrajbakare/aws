@@ -22,7 +22,8 @@ def hours_from(start, n):
 
 def tiny_corridor(n=4):
     return {"base_speed_kmh": 80, "total_km": 25 * n,
-            "segments": [{"id": i, "km_start": 25 * i, "km_end": 25 * (i + 1), "name": f"S{i}"} for i in range(n)]}
+            "segments": [{"id": i, "km_start": 25 * i, "km_end": 25 * (i + 1), "name": f"S{i}",
+                          "path": [[26 + 0.2 * i, 80.0], [26 + 0.2 * (i + 1), 80.0]]} for i in range(n)]}
 
 
 class RiskTest(unittest.TestCase):
@@ -80,6 +81,25 @@ class AdvisorTest(unittest.TestCase):
         # not the last option in the window
         self.assertEqual(best["depart"], "2025-12-23T15:00")
         self.assertNotEqual(best["depart"], options[-1]["depart"])
+
+    def test_fog_break_drives_the_clear_part_then_waits(self):
+        # 8 segments (200 km). First half clear all morning, second half dense until 09:00.
+        start = dt.datetime(2025, 12, 23, 0)
+        hours = hours_from(start, 30)
+        clear = hourly(hours, 15000, temp=18, dew=6, wind=12)
+        foggy = hourly(hours, [100 if i < 9 else 15000 for i in range(30)],
+                       temp=[8 if i < 9 else 18 for i in range(30)], dew=6, wind=12)
+        corridor = tiny_corridor(8)
+        grid = model.build_grid(corridor, [clear] * 4 + [foggy] * 4)
+        trip = model.fog_break(corridor, grid, start.replace(hour=5))
+        self.assertIsNotNone(trip)
+        self.assertEqual(trip["stop"]["position"], 4)           # stop where the fog begins
+        self.assertLess(trip["km_by_band"]["dense"], 100)
+        self.assertGreaterEqual(trip["stop"]["saves_dense_km"], 25)
+
+    def test_no_fog_break_when_route_is_clear(self):
+        trip = model.simulate_trip(self.corridor, self.grid, self.start.replace(hour=15))
+        self.assertIsNone(model.fog_break(self.corridor, self.grid, self.start.replace(hour=15), baseline=trip))
 
     def test_reverse_direction_visits_segments_backwards(self):
         trip = model.simulate_trip(self.corridor, self.grid, self.start.replace(hour=12), "reverse")

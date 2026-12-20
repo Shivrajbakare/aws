@@ -79,6 +79,9 @@ def latest_forecast(corridor):
 def advise(corridor, grid, earliest, latest, direction):
     options = model.departure_options(corridor, grid, earliest, latest, 30, direction)
     best = model.recommend(options)
+    for option in options:
+        depart = dt.datetime.fromisoformat(option["depart"])
+        option["fog_break"] = model.fog_break(corridor, grid, depart, direction, baseline=option)
     return {
         "options": options,
         "recommended": best["depart"] if best else None,
@@ -138,6 +141,9 @@ def build_route(origin_text, destination_text):
     built = corridor.build(coords, f"{origin['name']} → {destination['name']}", round(speed),
                            routing.name_points, attribution="Route: Amazon Location Service")
     built["origin"], built["destination"] = origin, destination
+    # The ends of the road are where the user said, whatever the reverse geocoder thinks.
+    built["segments"][0]["name"] = origin["name"]
+    built["segments"][-1]["name"] = destination["name"]
     return built
 
 
@@ -213,6 +219,25 @@ def api_handler(event, context):
             return _response(200, replay(direction), max_age=3600)
         if route == "GET /api/plan":
             return _response(200, plan(params.get("from", ""), params.get("to", "")), max_age=600)
+        if route == "GET /api/stops":
+            from . import routing
+
+            point = routing.parse_point(f"{params.get('lat', '')},{params.get('lon', '')}")
+            if not point:
+                return _response(400, {"error": "lat and lon are required."}, max_age=0)
+            return _response(200, {"results": routing.nearby_stops(*point)}, max_age=86400)
+        if route == "GET /api/speak":
+            from . import voice
+
+            text = params.get("text", "").strip()
+            if not 1 <= len(text) <= 400:
+                return _response(400, {"error": "text must be 1-400 characters."}, max_age=0)
+            return {
+                "statusCode": 200,
+                "isBase64Encoded": True,
+                "headers": {"Content-Type": "audio/mpeg", "Cache-Control": "public, max-age=86400"},
+                "body": voice.speak_hindi(text),
+            }
         if route == "GET /api/suggest":
             from . import routing
 

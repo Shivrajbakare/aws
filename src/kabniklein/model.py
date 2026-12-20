@@ -98,16 +98,26 @@ def _hour_index(grid, when):
     return index if 0 <= index < len(grid["hours"]) else None
 
 
-def simulate_trip(corridor, grid, depart, direction="forward"):
+def ordered_segments(corridor, direction):
+    return corridor["segments"] if direction == "forward" else corridor["segments"][::-1]
+
+
+def simulate_trip(corridor, grid, depart, direction="forward", stop=None):
     """Drive the corridor from `depart` (naive IST datetime). Fog slows the car, which
-    keeps it in fog longer, as in real life."""
-    segments = corridor["segments"] if direction == "forward" else corridor["segments"][::-1]
+    keeps it in fog longer, as in real life. `stop` = (position, wait_minutes): pull over
+    before the segment at that position in travel order and wait."""
+    segments = ordered_segments(corridor, direction)
     base = corridor["base_speed_kmh"]
     t = depart
     legs = []
     totals = {"dense": 0.0, "fog": 0.0, "patchy": 0.0, "lower": 0.0, "unknown": 0.0}
     exposure = 0.0
-    for seg in segments:
+    stop_times = None
+    for position, seg in enumerate(segments):
+        if stop and position == stop[0]:
+            arrive = t
+            t += dt.timedelta(minutes=stop[1])
+            stop_times = (arrive, t)
         km = seg["km_end"] - seg["km_start"]
         index = _hour_index(grid, t)
         risk = None if index is None else grid["risk"][seg["id"]][index]
@@ -124,7 +134,7 @@ def simulate_trip(corridor, grid, depart, direction="forward"):
         totals[band(risk)] += km
         exposure += km * (50 if risk is None else risk) / 100
         t += dt.timedelta(hours=hours)
-    return {
+    trip = {
         "depart": depart.isoformat(timespec="minutes"),
         "arrive": t.isoformat(timespec="minutes"),
         "duration_h": round((t - depart).total_seconds() / 3600, 2),
@@ -133,6 +143,62 @@ def simulate_trip(corridor, grid, depart, direction="forward"):
         "max_risk": max((leg["risk"] for leg in legs if leg["risk"] is not None), default=None),
         "legs": legs,
     }
+    if stop_times:
+        trip["stop_times"] = [x.isoformat(timespec="minutes") for x in stop_times]
+    return trip
+
+
+BREAK_WAITS = (30, 60, 90, 120, 150, 180)
+# A stop in the first stretch of the trip is just "leave later" in disguise, which the main
+# recommendation already covers. A fog break means: drive the clear part, then wait.
+BREAK_MIN_KM = 50
+BREAK_MIN_FRACTION = 0.15
+WAIT_COST_PER_HOUR = 8  # exposure units: one hour parked "costs" about 8 km of solid fog
+
+
+def fog_break(corridor, grid, depart, direction="forward", baseline=None):
+    """If you must leave at `depart`, where should you pull over, and for how long, so the fog
+    lifts before you reach the worst stretch? Returns None when a break doesn't help enough."""
+    baseline = baseline or simulate_trip(corridor, grid, depart, direction)
+    if baseline["km_by_band"]["dense"] == 0:
+        return None
+    segments = ordered_segments(corridor, direction)
+    min_km = max(BREAK_MIN_KM, BREAK_MIN_FRACTION * corridor["total_km"])
+    best, best_key = None, None
+    km_done = 0.0
+    for position in range(1, len(segments)):
+        km_done += segments[position - 1]["km_end"] - segments[position - 1]["km_start"]
+        if km_done < min_km:
+            continue
+        for wait in BREAK_WAITS:
+            trip = simulate_trip(corridor, grid, depart, direction, stop=(position, wait))
+            if trip["km_by_band"]["unknown"]:
+                continue
+            # ties go to the stop further along: same fog, more of the journey done
+            key = (trip["km_by_band"]["dense"], trip["exposure"] + WAIT_COST_PER_HOUR * wait / 60, -position)
+            if best_key is None or key < best_key:
+                best, best_key = (position, wait, trip), key
+    if not best:
+        return None
+    position, wait, trip = best
+    saved = baseline["km_by_band"]["dense"] - trip["km_by_band"]["dense"]
+    if saved < 25:
+        return None
+    before = segments[position - 1]
+    lat, lon = before["path"][-1] if direction == "forward" else before["path"][0]
+    km_from_start = sum(s["km_end"] - s["km_start"] for s in segments[:position])
+    trip["stop"] = {
+        "position": position,
+        "near": before["name"],
+        "lat": lat,
+        "lon": lon,
+        "km_from_start": round(km_from_start),
+        "arrive": trip["stop_times"][0],
+        "resume": trip["stop_times"][1],
+        "wait_min": wait,
+        "saves_dense_km": round(saved),
+    }
+    return trip
 
 
 def departure_options(corridor, grid, earliest, latest, step_minutes=30, direction="forward"):

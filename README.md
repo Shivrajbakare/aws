@@ -16,6 +16,9 @@ Type any **From** and **To** in India (Amritsar → Patna, Chandigarh → Delhi,
 - **The trip as a line through a space-time heatmap.** Rows are 25 km road segments, columns are hours. Your car moves through both, so your trip is a diagonal line. Slide the departure time and watch the line leave the red.
 - **A map** coloured by the fog you'll meet *at the time you reach each stretch*.
 - **Exact pickup points, like ride-hailing apps:** tap **📍 My location** to start from your phone's GPS, or type any address or landmark ("Kanpur Central Station Gate 1", "Hazratganj") and pick from live suggestions (Amazon Location Suggest, biased to where you are). Your GPS position is never put in the link or cached in S3.
+- **Fog break planner (new idea):** have to leave early anyway? We find where to pull over and for how long, so the fog lifts before you reach the worst stretch: *"Drive the first 100 km, stop near Tappal 7:06–10:06 am, skip 75 km of thick fog."* Real dhabas and petrol pumps near the stop come from Amazon Location's nearby search.
+- **Hindi voice advice (Amazon Polly):** tap ▶ सुनिए and hear *"सुबह 5 बजे मत निकलिए, सुबह 10 बजे निकलिए…"* ("Don't leave at 5 am, leave at 10 am…"). Drivers listen; they don't read charts.
+- **Share with family:** one tap sends your departure, arrival and fog-free plan on WhatsApp.
 - **A shareable link** for every trip (`?mode=live&from=Delhi&to=Jaipur`).
 - **A replay of a real dense-fog morning (23 Dec 2025, Delhi ⇄ Lucknow)**, with what airport visibility sensors actually measured shown next to our risk score.
 
@@ -54,7 +57,8 @@ flowchart LR
 
 | AWS service | Role |
 |---|---|
-| **Amazon Location Service** | Type-ahead for addresses and landmarks (Suggest), finds places (Geocode), names your GPS position and the town at each stretch (ReverseGeocode), calculates the road route (Routes) |
+| **Amazon Location Service** | Type-ahead for addresses and landmarks (Suggest), finds places (Geocode), names your GPS position and the town at each stretch (ReverseGeocode), calculates the road route (Routes), finds dhabas and petrol pumps for a fog break (SearchNearby) |
+| **Amazon Polly** | Reads the advice aloud in Hindi (Kajal neural voice, hi-IN) |
 | **EventBridge Scheduler** | Refreshes the featured Delhi–Lucknow corridor every hour (30-day forecast history for calibration) |
 | **Lambda** (Python 3.12, arm64) | Cuts routes into segments, scores the fog forecast, simulates every departure time, serves the page |
 | **S3** | Caches routes (a repeat search skips Amazon Location) and each route's hourly forecast; keeps forecast history |
@@ -72,6 +76,8 @@ For each segment and hour:
 
 **Trip simulation:** 80 km/h base speed, slowed by up to 50% in fog. For each departure (every 30 minutes), we count km per band and total fog exposure.
 
+**Fog break:** for a fixed departure, try every stop point at least 15% (and 50 km) along the route and every wait from 30 minutes to 3 hours. Pick the plan with the least thick fog, with each hour parked counted as about 8 km of fog. Only suggest it if it saves at least 25 km of thick fog.
+
 **Recommendation:** the earliest departure with the least dense-fog km and fog exposure close to the best available. We don't push people into late-night driving to shave off a few km.
 
 ## API
@@ -80,6 +86,8 @@ For each segment and hour:
 |---|---|
 | `GET /` | The web app |
 | `GET /api/suggest?q=kanpur central&near=lat,lon` | Address and landmark suggestions |
+| `GET /api/stops?lat=&lon=` | Dhabas and petrol pumps within 8 km of a fog-break point |
+| `GET /api/speak?text=` | Hindi MP3 of the advice (Amazon Polly) |
 | `GET /api/plan?from=Delhi&to=Jaipur` (or `from=28.61,77.21` for GPS) | Any route in India (up to 2,500 km): segments, fog grid, every departure option for the next 20 h, recommendation |
 | `GET /api/forecast?direction=forward\|reverse` | The featured Delhi–Lucknow corridor (refreshed hourly) |
 | `GET /api/replay?direction=forward\|reverse` | The 23 Dec 2025 replay with airport observations |
@@ -118,7 +126,7 @@ python scripts/build_replay.py 2025-12-23
 
 - INSAT-3D fog product for "fog now" nowcasting.
 - **Fleet mode:** dispatch recommendations for bus and truck operators.
-- A Telegram bot with Hindi voice notes (Amazon Polly) for truck drivers, with an alert the night before a saved trip.
+- An alert the night before a saved trip (EventBridge Scheduler + SNS/WhatsApp).
 
 ## Data and credits
 
